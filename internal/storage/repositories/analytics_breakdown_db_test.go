@@ -63,7 +63,7 @@ func TestWorkspaceBreakdownAndFailures(t *testing.T) {
 	repo := NewAnalyticsRepository(tx)
 	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 
-	byTpl, err := repo.WorkspaceBreakdown(*ws, from, to, BreakdownByTemplate)
+	byTpl, err := repo.WorkspaceBreakdown(*ws, from, to, BreakdownByTemplate, AnalyticsFilter{})
 	if err != nil {
 		t.Fatalf("template breakdown: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestWorkspaceBreakdownAndFailures(t *testing.T) {
 		t.Fatalf("no-template row = %+v", byTpl[1])
 	}
 
-	byDomain, err := repo.WorkspaceBreakdown(*ws, from, to, BreakdownByDomain)
+	byDomain, err := repo.WorkspaceBreakdown(*ws, from, to, BreakdownByDomain, AnalyticsFilter{})
 	if err != nil {
 		t.Fatalf("domain breakdown: %v", err)
 	}
@@ -83,11 +83,11 @@ func TestWorkspaceBreakdownAndFailures(t *testing.T) {
 		t.Fatalf("domain breakdown = %+v, want acme.com lowercased and gone.dev", byDomain)
 	}
 
-	if _, err := repo.WorkspaceBreakdown(*ws, from, to, "sender"); err != ErrUnknownBreakdown {
+	if _, err := repo.WorkspaceBreakdown(*ws, from, to, "subject", AnalyticsFilter{}); err != ErrUnknownBreakdown {
 		t.Fatalf("unknown dimension: err = %v", err)
 	}
 
-	reasons, err := repo.WorkspaceFailureReasons(*ws, from, to, 5)
+	reasons, err := repo.WorkspaceFailureReasons(*ws, from, to, 5, AnalyticsFilter{})
 	if err != nil {
 		t.Fatalf("failure reasons: %v", err)
 	}
@@ -106,5 +106,108 @@ func TestWorkspaceBreakdownAndFailures(t *testing.T) {
 	}
 	if len(got) != 3 || got["sent"] != 2 || got["failed"] != 1 || got["suppressed"] != 1 {
 		t.Fatalf("status counts = %v, want every status of the search, status: ignored", got)
+	}
+}
+
+func TestWorkspaceAnalyticsFilter(t *testing.T) {
+	db := testDB(t)
+	tx := db.Begin()
+	t.Cleanup(func() { tx.Rollback() })
+	if err := tx.AutoMigrate(&models.APIKey{}, &models.SMTPServer{}, &models.Email{}, &models.Bounce{},
+		&models.Campaign{}, &models.Subscriber{}, &models.CampaignMessage{}); err != nil {
+		t.Skipf("skipping: cannot migrate schema: %v", err)
+	}
+	user := createUser(t, tx, "filter-owner@test.local")
+	ws := uintPtr(90301)
+	key := &models.APIKey{UserID: user, WorkspaceID: ws, Name: "Backend", KeyHash: "x", KeyPrefix: "pk_filter"}
+	pool := &models.SMTPServer{UserID: user, WorkspaceID: ws, Name: "Pool", Host: "10.0.0.6", Port: 25}
+	camp := &models.Campaign{UserID: user, WorkspaceID: ws, Name: "c", Subject: "s", FromEmail: "news@acme.com", TemplateID: 1, ListID: 1}
+	sub := &models.Subscriber{UserID: user, WorkspaceID: ws, Email: "sub@acme.com"}
+	for _, row := range []any{key, pool, camp, sub} {
+		if err := tx.Create(row).Error; err != nil {
+			t.Fatalf("create fixture: %v", err)
+		}
+	}
+	mk := func(sender, tpl string, keyID, serverID *uint, status models.EmailStatus) *models.Email {
+		e := &models.Email{UserID: user, WorkspaceID: ws, Sender: sender, Subject: "s", TemplateName: tpl, APIKeyID: keyID,
+			SMTPServerID: serverID, Recipients: pq.StringArray{"r@acme.com"}, Status: status}
+		if err := tx.Create(e).Error; err != nil {
+			t.Fatalf("create email: %v", err)
+		}
+		return e
+	}
+	apiMail := mk("Billing <Billing@Acme.com>", "invoice", &key.ID, &pool.ID, models.EmailStatusSent)
+	mk("billing@acme.com", "invoice", &key.ID, nil, models.EmailStatusFailed)
+	campMail := mk("news@acme.com", "newsletter", nil, &pool.ID, models.EmailStatusSent)
+	mk("alerts@acme.com", "", nil, nil, models.EmailStatusSent)
+	if err := tx.Create(&models.CampaignMessage{CampaignID: camp.ID, SubscriberID: sub.ID, EmailID: &campMail.ID}).Error; err != nil {
+		t.Fatalf("create campaign message: %v", err)
+	}
+	if err := tx.Create(&models.Bounce{UserID: user, WorkspaceID: ws, EmailID: apiMail.ID, Recipient: "r@acme.com", Type: models.BounceTypeHard}).Error; err != nil {
+		t.Fatalf("create bounce: %v", err)
+	}
+
+	repo := NewAnalyticsRepository(tx)
+	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	total := func(f AnalyticsFilter) int64 {
+		t.Helper()
+		rows, err := repo.WorkspaceStatusBreakdown(*ws, from, to, f)
+		if err != nil {
+			t.Fatalf("status breakdown: %v", err)
+		}
+		var n int64
+		for _, r := range rows {
+			n += r.Count
+		}
+		return n
+	}
+	cases := []struct {
+		name string
+		f    AnalyticsFilter
+		want int64
+	}{
+		{"none", AnalyticsFilter{}, 4},
+		{"sender address inside a display name", AnalyticsFilter{Senders: []string{"billing@acme.com"}}, 2},
+		{"template", AnalyticsFilter{Templates: []string{"newsletter"}}, 1},
+		{"server", AnalyticsFilter{ServerIDs: []uint{pool.ID}}, 2},
+		{"source api", AnalyticsFilter{Sources: []string{SourceAPI}}, 2},
+		{"source campaign", AnalyticsFilter{Sources: []string{SourceCampaign}}, 1},
+		{"source other", AnalyticsFilter{Sources: []string{SourceOther}}, 1},
+		{"sources ORed", AnalyticsFilter{Sources: []string{SourceCampaign, SourceOther}}, 2},
+		{"fields ANDed", AnalyticsFilter{ServerIDs: []uint{pool.ID}, Sources: []string{SourceAPI}}, 1},
+	}
+	for _, c := range cases {
+		if got := total(c.f); got != c.want {
+			t.Errorf("%s: total = %d, want %d", c.name, got, c.want)
+		}
+	}
+
+	bounces, err := repo.WorkspaceBounceRateTrends(*ws, from, to, AnalyticsFilter{Sources: []string{SourceCampaign}})
+	if err != nil {
+		t.Fatalf("bounce trends: %v", err)
+	}
+	for _, b := range bounces {
+		if b.Total != 0 {
+			t.Fatalf("campaign bounces = %+v, want none: the bounce belongs to an API email", bounces)
+		}
+	}
+	bounces, err = repo.WorkspaceBounceRateTrends(*ws, from, to, AnalyticsFilter{Sources: []string{SourceAPI}})
+	if err != nil {
+		t.Fatalf("bounce trends: %v", err)
+	}
+	var hard int64
+	for _, b := range bounces {
+		hard += b.Hard
+	}
+	if hard != 1 {
+		t.Fatalf("api bounces = %+v, want one hard bounce", bounces)
+	}
+
+	bySender, err := repo.WorkspaceBreakdown(*ws, from, to, BreakdownBySender, AnalyticsFilter{Sources: []string{SourceAPI}})
+	if err != nil {
+		t.Fatalf("sender breakdown: %v", err)
+	}
+	if len(bySender) != 1 || bySender[0].Key != "billing@acme.com" || bySender[0].Total != 2 {
+		t.Fatalf("sender breakdown = %+v", bySender)
 	}
 }

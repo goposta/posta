@@ -54,7 +54,7 @@ func (r *Router) workspaceResourceRoutes() []okapi.RouteDefinition {
 			Group:       opsGroup,
 			Summary:     "Email analytics",
 			Description: "Returns daily email counts and status breakdown for the authenticated user",
-			Request:     &handlers.AnalyticsRequest{},
+			Request:     &handlers.WorkspaceAnalyticsRequest{},
 			Response:    &dto.Response[handlers.AnalyticsResponse]{},
 		},
 		{
@@ -64,7 +64,7 @@ func (r *Router) workspaceResourceRoutes() []okapi.RouteDefinition {
 			Group:       opsGroup,
 			Summary:     "Dashboard analytics",
 			Description: "Returns delivery rate trends, bounce rate graphs, and latency percentiles",
-			Request:     &handlers.DashboardAnalyticsRequest{},
+			Request:     &handlers.WorkspaceDashboardAnalyticsRequest{},
 			Response:    &dto.Response[handlers.DashboardAnalyticsResponse]{},
 		},
 		{
@@ -74,7 +74,7 @@ func (r *Router) workspaceResourceRoutes() []okapi.RouteDefinition {
 			Group:       opsGroup,
 			Summary:     "Deliverability by provider",
 			Description: "Returns sent/failed counts and delivery rate grouped by recipient mailbox provider (Gmail, Outlook, Yahoo, ...)",
-			Request:     &handlers.ProviderBreakdownRequest{},
+			Request:     &handlers.WorkspaceProviderBreakdownRequest{},
 			Response:    &dto.Response[handlers.ProviderBreakdownResponse]{},
 		},
 		{

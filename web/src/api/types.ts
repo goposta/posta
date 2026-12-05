@@ -456,7 +456,7 @@ export interface BreakdownRow {
 }
 
 export interface BreakdownResponse {
-  by: 'template' | 'domain'
+  by: 'template' | 'domain' | 'sender'
   rows: BreakdownRow[]
 }
 

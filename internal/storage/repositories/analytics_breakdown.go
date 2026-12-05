@@ -30,9 +30,10 @@ import (
 const (
 	BreakdownByTemplate = "template"
 	BreakdownByDomain   = "domain"
+	BreakdownBySender   = "sender"
 )
 
-var ErrUnknownBreakdown = errors.New("by must be template or domain")
+var ErrUnknownBreakdown = errors.New("by must be template, domain or sender")
 
 // maxBreakdownRows keeps a workspace with thousands of recipient domains from returning them all.
 const maxBreakdownRows = 50
@@ -49,8 +50,8 @@ type BreakdownRow struct {
 	BounceRate   float64 `json:"bounce_rate"`
 }
 
-// WorkspaceBreakdown groups the window's emails by template name or by the first recipient's domain.
-func (r *AnalyticsRepository) WorkspaceBreakdown(workspaceID uint, from, to time.Time, by string) ([]BreakdownRow, error) {
+// WorkspaceBreakdown groups the window's emails by template name, the first recipient's domain or the sender address.
+func (r *AnalyticsRepository) WorkspaceBreakdown(workspaceID uint, from, to time.Time, by string, f AnalyticsFilter) ([]BreakdownRow, error) {
 	var key string
 	switch by {
 	case BreakdownByTemplate:
@@ -58,11 +59,13 @@ func (r *AnalyticsRepository) WorkspaceBreakdown(workspaceID uint, from, to time
 	case BreakdownByDomain:
 		// Recipients may be "Name <user@host>", so take what follows the last @ up to an optional closing bracket.
 		key = "COALESCE(LOWER(SUBSTRING(recipients[1] FROM '@([^@<>[:space:]]+)>?[[:space:]]*$')), '')"
+	case BreakdownBySender:
+		key = senderAddressSQL
 	default:
 		return nil, ErrUnknownBreakdown
 	}
 	var rows []BreakdownRow
-	err := r.db.Table("emails").
+	err := f.onEmails(r.db.Table("emails")).
 		Select(key+` AS key,
 			COUNT(*) FILTER (WHERE status = 'sent') AS sent,
 			COUNT(*) FILTER (WHERE status = 'failed') AS failed,
@@ -104,12 +107,12 @@ type FailureReason struct {
 const failureScanLimit = 500
 
 // WorkspaceFailureReasons groups the window's failed emails by their error, with addresses masked so one error is one row.
-func (r *AnalyticsRepository) WorkspaceFailureReasons(workspaceID uint, from, to time.Time, limit int) ([]FailureReason, error) {
+func (r *AnalyticsRepository) WorkspaceFailureReasons(workspaceID uint, from, to time.Time, limit int, f AnalyticsFilter) ([]FailureReason, error) {
 	var rows []struct {
 		ErrorMessage string
 		Count        int64
 	}
-	err := r.db.Table("emails").
+	err := f.onEmails(r.db.Table("emails")).
 		Select("error_message, COUNT(*) AS count").
 		Where("workspace_id = ? AND status = 'failed' AND created_at >= ? AND created_at <= ?", workspaceID, from, to).
 		Group("error_message").
