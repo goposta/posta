@@ -65,7 +65,7 @@ const { pageable, goToPage } = usePagination(async (page) => {
 
 function openCreate() {
   editing.value = null
-  form.value = { host: '', port: 587, username: '', password: '', encryption: 'starttls', max_retries: 0, allowed_emails: [] }
+  form.value = { host: '', port: 587, username: '', password: '', encryption: 'starttls', max_retries: 0, allowed_emails: [], priority: 0, weight: 1 }
   allowedEmailsText.value = ''
   showModal.value = true
 }
@@ -80,6 +80,8 @@ function openEdit(server: SmtpServer) {
     encryption: server.encryption,
     max_retries: server.max_retries || 0,
     allowed_emails: server.allowed_emails || [],
+    priority: server.priority ?? 0,
+    weight: server.weight || 1,
   }
   allowedEmailsText.value = (server.allowed_emails || []).join(', ')
   showModal.value = true
@@ -177,6 +179,7 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                 <th>Status</th>
                 <th title="Emails sent through this server in the last 30 days">Sent (30d)</th>
                 <th title="Sent over all send attempts in the last 30 days">Success (30d)</th>
+                <th title="Lower priority is tried first; weight shares traffic within a priority">Priority / Weight</th>
                 <th>Max Retries</th>
                 <th>Allowed Emails</th>
                 <th>Actions</th>
@@ -200,6 +203,7 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                 </td>
                 <td>{{ (totals.get(server.id)?.sent ?? 0).toLocaleString() }}</td>
                 <td>{{ successRate(server.id) }}</td>
+                <td>{{ server.priority }} / {{ server.weight }}</td>
                 <td>{{ server.max_retries }}</td>
                 <td>
                   <span v-if="server.allowed_emails && server.allowed_emails.length > 0">
@@ -259,6 +263,16 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                 <option value="starttls">STARTTLS (port 587)</option>
                 <option value="ssl">SSL/TLS (port 465)</option>
               </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Priority</label>
+              <input v-model.number="form.priority" type="number" class="form-input" min="0" max="1000" placeholder="0" />
+              <span class="form-hint">Lower is tried first, like MX records. Backup servers get a higher number.</span>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Weight</label>
+              <input v-model.number="form.weight" type="number" class="form-input" min="1" max="100" placeholder="1" />
+              <span class="form-hint">Share of traffic among servers with the same priority: weights 3 and 1 split it 75/25.</span>
             </div>
             <div class="form-group">
               <label class="form-label">Max Retries</label>

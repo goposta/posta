@@ -75,6 +75,8 @@ type ExportSMTPServer struct {
 	Encryption    string   `json:"encryption"`
 	MaxRetries    int      `json:"max_retries"`
 	AllowedEmails []string `json:"allowed_emails,omitempty"`
+	Priority      int      `json:"priority,omitempty"`
+	Weight        int      `json:"weight,omitempty"`
 }
 
 type ExportDomain struct {
@@ -272,6 +274,7 @@ func exportSMTPServers(servers []models.SMTPServer) []ExportSMTPServer {
 			Host: s.Host, Port: s.Port, Username: s.Username,
 			Encryption: s.Encryption, MaxRetries: s.MaxRetries,
 			AllowedEmails: s.AllowedEmails,
+			Priority:      s.Priority, Weight: s.Weight,
 		})
 	}
 	return result
@@ -508,12 +511,22 @@ func importSMTPServers(data []ExportSMTPServer, userID uint, workspaceID *uint, 
 		if s.Host == "" {
 			continue
 		}
+		// Exports made before weighting carry no weight; 1 is the neutral share.
+		weight := s.Weight
+		if weight < 1 || weight > models.SMTPMaxWeight {
+			weight = 1
+		}
+		priority := s.Priority
+		if priority < 0 || priority > models.SMTPMaxPriority {
+			priority = 0
+		}
 		if err := db.Create(&models.SMTPServer{
 			UserID: userID, WorkspaceID: workspaceID,
 			Host: s.Host, Port: s.Port, Username: s.Username,
 			Encryption: s.Encryption, MaxRetries: s.MaxRetries,
 			AllowedEmails: s.AllowedEmails,
-			Status:        models.SMTPStatusDisabled,
+			Priority:      priority, Weight: weight,
+			Status: models.SMTPStatusDisabled,
 		}).Error; err != nil {
 			continue
 		}

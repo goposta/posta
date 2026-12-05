@@ -379,6 +379,8 @@ export interface SmtpServer {
   encryption: 'none' | 'starttls' | 'ssl'
   max_retries: number
   allowed_emails: string[]
+  priority: number
+  weight: number
   status: ServerStatus
   validation_error: string
   validated_at: string | null
@@ -419,6 +421,8 @@ export interface SmtpServerInput {
   encryption: 'none' | 'starttls' | 'ssl'
   max_retries?: number
   allowed_emails?: string[]
+  priority?: number
+  weight?: number
   status?: ServerStatus
 }
 

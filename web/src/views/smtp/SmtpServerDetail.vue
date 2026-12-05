@@ -27,6 +27,8 @@ const form = ref<SmtpServerInput>({
   encryption: 'starttls',
   max_retries: 0,
   allowed_emails: [],
+  priority: 0,
+  weight: 1,
 })
 const allowedEmailsText = ref('')
 const saving = ref(false)
@@ -54,6 +56,8 @@ function openEdit() {
     encryption: server.value.encryption,
     max_retries: server.value.max_retries ?? 0,
     allowed_emails: server.value.allowed_emails ?? [],
+    priority: server.value.priority ?? 0,
+    weight: server.value.weight || 1,
   }
   allowedEmailsText.value = (server.value.allowed_emails ?? []).join(', ')
   showModal.value = true
@@ -194,6 +198,14 @@ onMounted(fetchServer)
                 <td>{{ server.username || '-' }}</td>
               </tr>
               <tr>
+                <td style="font-weight: 600;">Priority</td>
+                <td>{{ server.priority }} <span class="text-muted">(lower is tried first)</span></td>
+              </tr>
+              <tr>
+                <td style="font-weight: 600;">Weight</td>
+                <td>{{ server.weight }} <span class="text-muted">(share of traffic among servers with the same priority)</span></td>
+              </tr>
+              <tr>
                 <td style="font-weight: 600;">Max Retries</td>
                 <td>{{ server.max_retries }}</td>
               </tr>
@@ -289,6 +301,16 @@ onMounted(fetchServer)
                 <option value="starttls">STARTTLS (port 587)</option>
                 <option value="ssl">SSL/TLS (port 465)</option>
               </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Priority</label>
+              <input v-model.number="form.priority" type="number" class="form-input" min="0" max="1000" placeholder="0" />
+              <span class="form-hint">Lower is tried first, like MX records. Backup servers get a higher number.</span>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Weight</label>
+              <input v-model.number="form.weight" type="number" class="form-input" min="1" max="100" placeholder="1" />
+              <span class="form-hint">Share of traffic among servers with the same priority: weights 3 and 1 split it 75/25.</span>
             </div>
             <div class="form-group">
               <label class="form-label">Max Retries</label>
