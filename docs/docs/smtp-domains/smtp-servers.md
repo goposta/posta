@@ -68,6 +68,36 @@ When every server allowed for a sender is paused, queued emails stay queued and 
 
 Pausing is separate from the **Enabled**/**Disabled** status: a paused server needs no action to come back.
 
+## Sending Statistics
+
+Posta counts every send attempt per SMTP server and per day (UTC):
+
+| Counter | Meaning |
+|---------|---------|
+| `sent` | The server accepted the email. |
+| `rejected` | The server refused this message, for example `550 user unknown`. |
+| `faults` | The server itself failed: connection, TLS or login failure, or `421`. Each fault on a server that failover moved past counts here too. |
+
+The success rate is `sent` divided by all attempts. The counters are kept separately from the email log, so they stay when old emails are cleaned up, and are deleted with the server.
+
+The SMTP server list shows each server's sent count and success rate for the last 30 days. A server's detail page shows its totals, last send and a daily chart for 7, 30 or 90 days.
+
+Through the API:
+
+```bash
+# Totals for every SMTP server of the workspace
+curl "http://localhost:9000/api/v1/workspaces/current/smtp-servers/stats?days=30" \
+  -H "Authorization: Bearer <jwt>" \
+  -H "X-Posta-Workspace-Id: 1"
+
+# Totals and a daily series for one server
+curl "http://localhost:9000/api/v1/workspaces/current/smtp-servers/3/stats?days=7" \
+  -H "Authorization: Bearer <jwt>" \
+  -H "X-Posta-Workspace-Id: 1"
+```
+
+`days` covers today and the days before it, from 1 to 365 (default 30).
+
 :::note
 Passwords are never returned in API responses.
 :::

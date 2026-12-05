@@ -7,6 +7,7 @@ import { useConfirm } from '../../composables/useConfirm'
 import type { SmtpServer, SmtpServerInput } from '../../api/types'
 import { useModalSafeClose } from '../../composables/useModalSafeClose';
 import { useWorkspaceStore } from '../../stores/workspace'
+import SmtpServerStats from './SmtpServerStats.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -235,7 +236,7 @@ onMounted(fetchServer)
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" style="margin-bottom: 24px;">
         <div class="card-header"><h2>Actions</h2></div>
         <div class="card-body">
           <div class="flex gap-2">
@@ -250,6 +251,8 @@ onMounted(fetchServer)
           </div>
         </div>
       </div>
+
+      <SmtpServerStats :server-id="server.id" />
     </template>
 
     <div v-else class="empty-state">

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/goposta/posta/internal/models"
+	"github.com/goposta/posta/internal/storage/repositories"
 )
 
 const (
@@ -37,10 +38,11 @@ const (
 // ErrSMTPUnavailable means every eligible server has an open circuit, so nothing was attempted.
 var ErrSMTPUnavailable = errors.New("all SMTP servers for this sender are paused after repeated failures")
 
-// FaultRecorder persists the outcome of each attempt for the circuit breaker.
+// FaultRecorder persists the outcome of each attempt for the circuit breaker and the server's statistics.
 type FaultRecorder interface {
 	RecordFailure(id uint, reason string, threshold int, cooldown time.Duration) error
 	RecordSuccess(id uint) error
+	RecordOutcome(id uint, outcome string) error
 }
 
 // IsServerFault separates a broken server (connection, TLS, auth, 421) from a rejection of this message.
@@ -69,12 +71,15 @@ func SendWithFailover(rec FaultRecorder, candidates []models.SMTPServer, send fu
 		err := send(srv)
 		if err == nil {
 			_ = rec.RecordSuccess(srv.ID)
+			_ = rec.RecordOutcome(srv.ID, repositories.SMTPOutcomeSent)
 			return srv, nil
 		}
 		if !IsServerFault(err) {
+			_ = rec.RecordOutcome(srv.ID, repositories.SMTPOutcomeRejected)
 			return srv, err
 		}
 		_ = rec.RecordFailure(srv.ID, DescribeSMTPError(err), FaultThreshold, FaultCooldown)
+		_ = rec.RecordOutcome(srv.ID, repositories.SMTPOutcomeFault)
 		lastErr = err
 	}
 	if used == nil {

@@ -389,6 +389,28 @@ export interface SmtpServer {
   created_at: string
 }
 
+export interface SmtpServerTotals {
+  smtp_server_id: number
+  sent: number
+  rejected: number
+  faults: number
+  success_rate: number
+  last_sent_at: string | null
+}
+
+export interface SmtpServerDailyCount {
+  date: string
+  sent: number
+  rejected: number
+  faults: number
+}
+
+export interface SmtpServerStats extends SmtpServerTotals {
+  from: string
+  to: string
+  daily: SmtpServerDailyCount[]
+}
+
 export interface SmtpServerInput {
   host: string
   port: number

@@ -70,3 +70,61 @@ func TestSMTPCircuitBreaker(t *testing.T) {
 		t.Fatalf("after success: failures=%d until=%v", got.ConsecutiveFailures, got.CircuitOpenUntil)
 	}
 }
+
+func TestSMTPServerStatsCounters(t *testing.T) {
+	tx := migratedDB(t)
+	f := newFixture(t, tx, "smtpstats")
+	other := newFixture(t, tx, "smtpstatsother")
+	repo := repositories.NewSMTPRepository(tx)
+
+	mk := func(ws uint, user uint) *models.SMTPServer {
+		s := &models.SMTPServer{UserID: user, WorkspaceID: &ws, Host: "smtp.test.local", Port: 25, Status: models.SMTPStatusEnabled}
+		if err := tx.Create(s).Error; err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		return s
+	}
+	busy, idle, foreign := mk(f.ws, f.user), mk(f.ws, f.user), mk(other.ws, other.user)
+
+	for _, o := range []string{
+		repositories.SMTPOutcomeSent, repositories.SMTPOutcomeSent, repositories.SMTPOutcomeSent,
+		repositories.SMTPOutcomeRejected, repositories.SMTPOutcomeFault,
+	} {
+		if err := repo.RecordOutcome(busy.ID, o); err != nil {
+			t.Fatalf("record %s: %v", o, err)
+		}
+	}
+	if err := repo.RecordOutcome(foreign.ID, repositories.SMTPOutcomeSent); err != nil {
+		t.Fatalf("record foreign: %v", err)
+	}
+	if err := repo.RecordOutcome(busy.ID, "status"); err == nil {
+		t.Fatal("an unknown outcome must be refused")
+	}
+
+	now := time.Now()
+	stats, err := repo.Stats(busy.ID, now.AddDate(0, 0, -6), now)
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if stats.Sent != 3 || stats.Rejected != 1 || stats.Faults != 1 || len(stats.Daily) != 7 || stats.LastSentAt == nil {
+		t.Fatalf("stats = %+v", stats.SMTPServerTotals)
+	}
+
+	ws := f.ws
+	totals, err := repo.StatsByScope(repositories.ResourceScope{UserID: f.user, WorkspaceID: &ws}, now.AddDate(0, 0, -29))
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if len(totals) != 2 || totals[0].SMTPServerID != busy.ID || totals[0].Sent != 3 || totals[1].SMTPServerID != idle.ID || totals[1].Sent != 0 {
+		t.Fatalf("summary = %+v, want busy with 3 sent and idle with none, and no foreign server", totals)
+	}
+
+	if err := repo.Delete(busy.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	var left int64
+	tx.Model(&models.SMTPServerDailyStat{}).Where("smtp_server_id = ?", busy.ID).Count(&left)
+	if left != 0 {
+		t.Fatalf("%d stat rows left after deleting the server", left)
+	}
+}

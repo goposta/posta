@@ -26,6 +26,7 @@ import (
 	"github.com/goposta/posta/internal/handlers"
 	"github.com/goposta/posta/internal/models"
 	"github.com/goposta/posta/internal/services/email"
+	"github.com/goposta/posta/internal/storage/repositories"
 	"github.com/jkaninda/okapi"
 )
 
@@ -656,6 +657,30 @@ func (r *Router) workspaceResourceRoutes() []okapi.RouteDefinition {
 			Summary:  "List SMTP servers",
 			Request:  &handlers.ListRequest{},
 			Response: &dto.PageableResponse[models.SMTPServer]{},
+		},
+		{
+			Method:      http.MethodGet,
+			Path:        "/smtp-servers/stats",
+			Handler:     okapi.H(r.h.smtp.StatsSummary),
+			Group:       opsGroup,
+			Summary:     "SMTP server statistics summary",
+			Description: "Sent, rejected and server-fault attempt totals per SMTP server over the last days",
+			Request:     &handlers.SMTPStatsSummaryRequest{},
+			Response:    &dto.Response[[]repositories.SMTPServerTotals]{},
+		},
+		{
+			Method:      http.MethodGet,
+			Path:        "/smtp-servers/{id}/stats",
+			Handler:     okapi.H(r.h.smtp.Stats),
+			Group:       opsGroup,
+			Summary:     "SMTP server statistics",
+			Description: "Daily sent, rejected and server-fault attempt counts for one SMTP server",
+			Request:     &handlers.SMTPStatsRequest{},
+			Response:    &dto.Response[repositories.SMTPServerStats]{},
+			Options: []okapi.RouteOption{
+				okapi.DocPathParam("id", "integer", "SMTP server ID"),
+				okapi.DocResponse(404, &dto.ErrorResponseBody{}),
+			},
 		},
 		{
 			Method:   http.MethodGet,

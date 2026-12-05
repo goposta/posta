@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { smtpApi } from '../../api/smtp'
-import type { SmtpServer, SmtpServerInput, Pageable } from '../../api/types'
+import type { SmtpServer, SmtpServerInput, SmtpServerTotals, Pageable } from '../../api/types'
 import { useNotificationStore } from '../../stores/notification'
 import { useConfirm } from '../../composables/useConfirm'
 import { useModalSafeClose } from '../../composables/useModalSafeClose';
@@ -17,6 +17,22 @@ const wsStore = useWorkspaceStore()
 const { confirm } = useConfirm()
 
 const servers = ref<SmtpServer[]>([])
+const totals = ref(new Map<number, SmtpServerTotals>())
+
+async function loadTotals() {
+  try {
+    const res = await smtpApi.statsSummary(30)
+    totals.value = new Map(res.data.data.map((t) => [t.smtp_server_id, t]))
+  } catch {
+    totals.value = new Map()
+  }
+}
+
+function successRate(id: number) {
+  const t = totals.value.get(id)
+  if (!t || t.sent + t.rejected + t.faults === 0) return '-'
+  return `${(t.success_rate * 100).toFixed(1)}%`
+}
 const loading = ref(true)
 const currentPage = ref(0)
 
@@ -35,6 +51,7 @@ const saving = ref(false)
 
 const { pageable, goToPage } = usePagination(async (page) => {
   loading.value = true
+  void loadTotals()
   try {
     const res = await smtpApi.list(currentPage.value)
     servers.value = res.data.data
@@ -158,6 +175,8 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                 <th>Username</th>
                 <th>Encryption</th>
                 <th>Status</th>
+                <th title="Emails sent through this server in the last 30 days">Sent (30d)</th>
+                <th title="Sent over all send attempts in the last 30 days">Success (30d)</th>
                 <th>Max Retries</th>
                 <th>Allowed Emails</th>
                 <th>Actions</th>
@@ -179,6 +198,8 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                   <span v-else-if="server.status === 'invalid'" class="badge badge-danger">Invalid</span>
                   <span v-else class="badge badge-neutral">Disabled</span>
                 </td>
+                <td>{{ (totals.get(server.id)?.sent ?? 0).toLocaleString() }}</td>
+                <td>{{ successRate(server.id) }}</td>
                 <td>{{ server.max_retries }}</td>
                 <td>
                   <span v-if="server.allowed_emails && server.allowed_emails.length > 0">
