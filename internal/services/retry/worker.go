@@ -22,6 +22,7 @@ package retry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/mail"
 	"sync"
 	"time"
@@ -107,30 +108,81 @@ func (w *Worker) run(ctx context.Context) {
 	}
 }
 
+// retryScope is one workspace, or one user's account-level servers when WorkspaceID is nil.
+type retryScope struct {
+	UserID      uint
+	WorkspaceID *uint
+	MaxRetries  int
+}
+
+// retryScopes visits each scope once, with the highest max_retries of its servers, so no email is loaded twice per tick.
+func retryScopes(servers []models.SMTPServer) []retryScope {
+	index := map[string]int{}
+	var scopes []retryScope
+	for _, s := range servers {
+		key := fmt.Sprintf("u%d", s.UserID)
+		if s.WorkspaceID != nil {
+			key = fmt.Sprintf("w%d", *s.WorkspaceID)
+		}
+		if i, ok := index[key]; ok {
+			scopes[i].MaxRetries = max(scopes[i].MaxRetries, s.MaxRetries)
+			continue
+		}
+		index[key] = len(scopes)
+		scopes = append(scopes, retryScope{UserID: s.UserID, WorkspaceID: s.WorkspaceID, MaxRetries: s.MaxRetries})
+	}
+	return scopes
+}
+
+// retryDecision mirrors sending: the limit is the top-ranked server's for the sender, and it waits while every candidate is paused.
+func retryDecision(servers []models.SMTPServer, em *models.Email, now time.Time) (retry bool, reason string) {
+	ranked, err := repositories.RankSMTPServersForSender(servers, extractEmail(em.Sender))
+	if err != nil {
+		return false, "no enabled server for sender"
+	}
+	if limit := ranked[0].MaxRetries; limit == 0 || em.RetryCount >= limit {
+		return false, "retry limit reached"
+	}
+	for i := range ranked {
+		if !ranked[i].CircuitOpen(now) {
+			return true, ""
+		}
+	}
+	return false, "all servers paused"
+}
+
 func (w *Worker) processRetries() {
-	smtpServers, err := w.smtpRepo.FindAllWithRetries()
+	servers, err := w.smtpRepo.FindAllWithRetries()
 	if err != nil {
 		logger.Error("retry worker: failed to load SMTP servers", "error", err)
 		return
 	}
 
 	now := time.Now()
-	for _, server := range smtpServers {
-		if server.CircuitOpen(now) {
-			continue
-		}
+	for _, scope := range retryScopes(servers) {
 		var emails []models.Email
-		if server.WorkspaceID != nil {
-			emails, err = w.emailRepo.FindFailedForRetryByWorkspace(*server.WorkspaceID, server.MaxRetries)
+		if scope.WorkspaceID != nil {
+			emails, err = w.emailRepo.FindFailedForRetryByWorkspace(*scope.WorkspaceID, scope.MaxRetries)
 		} else {
-			emails, err = w.emailRepo.FindFailedForRetry(server.UserID, server.MaxRetries)
+			emails, err = w.emailRepo.FindFailedForRetry(scope.UserID, scope.MaxRetries)
 		}
 		if err != nil {
-			logger.Error("retry worker: failed to load failed emails", "user_id", server.UserID, "error", err)
+			logger.Error("retry worker: failed to load failed emails", "user_id", scope.UserID, "error", err)
 			continue
 		}
-
+		if len(emails) == 0 {
+			continue
+		}
+		candidates, err := w.smtpRepo.FindEnabled(scope.UserID, scope.WorkspaceID)
+		if err != nil {
+			logger.Error("retry worker: failed to load SMTP servers for scope", "user_id", scope.UserID, "error", err)
+			continue
+		}
 		for i := range emails {
+			if ok, reason := retryDecision(candidates, &emails[i], now); !ok {
+				logger.Debug("retry worker: skipping email", "id", emails[i].ID, "reason", reason)
+				continue
+			}
 			w.retryEmail(&emails[i])
 		}
 	}
