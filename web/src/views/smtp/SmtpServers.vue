@@ -94,6 +94,22 @@ async function save() {
   }
 }
 
+async function toggleStatus(server: SmtpServer) {
+  const status = server.status === 'disabled' ? 'enabled' : 'disabled'
+  try {
+    const res = await smtpApi.update(server.id, { status })
+    const updated = res.data.data
+    if (status === 'enabled' && updated.status === 'invalid') {
+      notify.error('SMTP server could not be enabled: ' + (updated.validation_error || 'connection test failed'))
+    } else {
+      notify.success(status === 'enabled' ? 'SMTP server enabled' : 'SMTP server disabled')
+    }
+    await goToPage(pageable.value.current_page)
+  } catch {
+    notify.error('Failed to update SMTP server')
+  }
+}
+
 async function deleteServer(server: SmtpServer) {
   const confirmed = await confirm({
     title: 'Delete SMTP Server',
@@ -169,6 +185,7 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                   <div class="flex gap-2">
                     <button class="btn btn-secondary btn-sm" @click="router.push(`/smtp-servers/${server.id}`)">View</button>
                     <button v-if="wsStore.canEdit" class="btn btn-secondary btn-sm" @click="openEdit(server)">Edit</button>
+                    <button v-if="wsStore.canEdit" class="btn btn-secondary btn-sm" @click="toggleStatus(server)">{{ server.status === 'disabled' ? 'Enable' : 'Disable' }}</button>
                     <button v-if="wsStore.canEdit" class="btn btn-danger btn-sm" @click="deleteServer(server)">Delete</button>
                   </div>
                 </td>

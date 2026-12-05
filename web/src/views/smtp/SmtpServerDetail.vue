@@ -6,10 +6,12 @@ import { useNotificationStore } from '../../stores/notification'
 import { useConfirm } from '../../composables/useConfirm'
 import type { SmtpServer, SmtpServerInput } from '../../api/types'
 import { useModalSafeClose } from '../../composables/useModalSafeClose';
+import { useWorkspaceStore } from '../../stores/workspace'
 
 const route = useRoute()
 const router = useRouter()
 const notify = useNotificationStore()
+const wsStore = useWorkspaceStore()
 const { confirm } = useConfirm()
 
 const server = ref<SmtpServer | null>(null)
@@ -82,9 +84,13 @@ async function toggleStatus() {
   if (!server.value) return
   try {
     const newStatus = server.value.status === 'disabled' ? 'enabled' : 'disabled'
-    await smtpApi.update(server.value.id, { status: newStatus } as Partial<SmtpServerInput>)
+    await smtpApi.update(server.value.id, { status: newStatus })
     await fetchServer()
-    notify.success(newStatus === 'enabled' ? 'SMTP server enabled' : 'SMTP server disabled')
+    if (newStatus === 'enabled' && server.value?.status === 'invalid') {
+      notify.error('SMTP server could not be enabled: ' + (server.value.validation_error || 'connection test failed'))
+    } else {
+      notify.success(newStatus === 'enabled' ? 'SMTP server enabled' : 'SMTP server disabled')
+    }
   } catch {
     notify.error('Failed to update SMTP server')
   }
@@ -220,13 +226,14 @@ onMounted(fetchServer)
         <div class="card-header"><h2>Actions</h2></div>
         <div class="card-body">
           <div class="flex gap-2">
-            <button class="btn btn-primary" @click="openEdit">Edit</button>
-            <button class="btn btn-secondary" @click="testServer">Test Connection</button>
+            <button v-if="wsStore.canEdit" class="btn btn-primary" @click="openEdit">Edit</button>
+            <button v-if="wsStore.canEdit" class="btn btn-secondary" @click="testServer">Test Connection</button>
             <button
+              v-if="wsStore.canEdit"
               class="btn btn-secondary"
               @click="toggleStatus"
             >{{ server.status !== 'disabled' ? 'Disable' : 'Enable' }}</button>
-            <button class="btn btn-danger" @click="deleteServer">Delete</button>
+            <button v-if="wsStore.canEdit" class="btn btn-danger" @click="deleteServer">Delete</button>
           </div>
         </div>
       </div>
