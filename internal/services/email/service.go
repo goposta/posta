@@ -793,43 +793,20 @@ func (s *Service) Send(ctx context.Context, userID, apiKeyID uint, workspaceID *
 }
 
 func (s *Service) sendSync(em *models.Email, userID uint, workspaceID *uint, req *SendRequest) (*SendResponse, error) {
-	var smtpServer *models.SMTPServer
-	var err error
-	if workspaceID != nil {
-		smtpServer, err = s.smtpRepo.FindFirstByWorkspaceID(*workspaceID)
-	} else {
-		smtpServer, err = s.smtpRepo.FindFirstByUserID(userID)
-	}
+	smtpServer, err := s.smtpRepo.FindForSender(userID, workspaceID, extractEmail(req.From))
 	if err != nil {
+		msg := "no SMTP server configured"
+		if errors.Is(err, repositories.ErrSenderNotAllowed) {
+			msg = fmt.Sprintf("no SMTP server allows sender %q", req.From)
+		}
 		em.Status = models.EmailStatusFailed
-		em.ErrorMessage = "no SMTP server configured"
+		em.ErrorMessage = msg
 		_ = s.emailRepo.Update(em)
 		s.dispatcher.Dispatch(userID, workspaceID, "email.failed", em.UUID, req.From)
 		if s.onFailed != nil {
 			s.onFailed()
 		}
-		return nil, fmt.Errorf("no SMTP server configured")
-	}
-
-	if len(smtpServer.AllowedEmails) > 0 {
-		bareFrom := extractEmail(req.From)
-		allowed := false
-		for _, e := range smtpServer.AllowedEmails {
-			if e == bareFrom {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			em.Status = models.EmailStatusFailed
-			em.ErrorMessage = fmt.Sprintf("sender %q is not in the allowed emails list", req.From)
-			_ = s.emailRepo.Update(em)
-			s.dispatcher.Dispatch(userID, workspaceID, "email.failed", em.UUID, req.From)
-			if s.onFailed != nil {
-				s.onFailed()
-			}
-			return nil, fmt.Errorf("sender %q is not in the allowed emails list", req.From)
-		}
+		return nil, errors.New(msg)
 	}
 
 	em.SMTPHostname = smtpServer.Host
@@ -1075,12 +1052,7 @@ func (s *Service) RetryEmail(emailUUID string, userID uint, workspaceID *uint) (
 
 	maxRetries := defaultRetryLimit
 	if s.smtpRepo != nil {
-		var smtpServer *models.SMTPServer
-		if em.WorkspaceID != nil {
-			smtpServer, _ = s.smtpRepo.FindFirstByWorkspaceID(*em.WorkspaceID)
-		} else {
-			smtpServer, _ = s.smtpRepo.FindFirstByUserID(em.UserID)
-		}
+		smtpServer, _ := s.smtpRepo.FindForSender(em.UserID, em.WorkspaceID, extractEmail(em.Sender))
 		if smtpServer != nil && smtpServer.MaxRetries > 0 {
 			maxRetries = smtpServer.MaxRetries
 		}
