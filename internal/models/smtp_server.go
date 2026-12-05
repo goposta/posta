@@ -34,6 +34,11 @@ const (
 )
 
 const (
+	SMTPMaxPriority = 1000
+	SMTPMaxWeight   = 100
+)
+
+const (
 	SMTPStatusEnabled  = "enabled"  // Valid and available for sending
 	SMTPStatusDisabled = "disabled" // Manually disabled by user
 	SMTPStatusInvalid  = "invalid"  // Validation failed (bad credentials, connection error)
@@ -46,17 +51,21 @@ type SMTPServer struct {
 	// Name is an optional label to tell a workspace's servers apart; existing rows keep an empty name.
 	Name string `json:"name"`
 	// IsSystem finds the POSTA_SYSTEM_SMTP_* row on reboot, so an operator-added server is never overwritten.
-	IsSystem        bool           `json:"is_system" gorm:"not null;default:false;index"`
-	Host            string         `json:"host" gorm:"not null"`
-	Port            int            `json:"port" gorm:"not null"`
-	Username        string         `json:"username"`
-	Password        string         `json:"-"`
-	Encryption      string         `json:"encryption" gorm:"default:none;not null"`
-	MaxRetries      int            `json:"max_retries" gorm:"default:0;not null"`
-	AllowedEmails   pq.StringArray `json:"allowed_emails" gorm:"type:text[]"`
-	Status          string         `json:"status" gorm:"default:enabled;not null"`
-	ValidationError string         `json:"validation_error" gorm:"type:text"`
-	ValidatedAt     *time.Time     `json:"validated_at"`
+	IsSystem      bool           `json:"is_system" gorm:"not null;default:false;index"`
+	Host          string         `json:"host" gorm:"not null"`
+	Port          int            `json:"port" gorm:"not null"`
+	Username      string         `json:"username"`
+	Password      string         `json:"-"`
+	Encryption    string         `json:"encryption" gorm:"default:none;not null"`
+	MaxRetries    int            `json:"max_retries" gorm:"default:0;not null"`
+	AllowedEmails pq.StringArray `json:"allowed_emails" gorm:"type:text[]"`
+	// Priority follows MX records: a lower value is tried first.
+	Priority int `json:"priority" gorm:"not null;default:0"`
+	// Weight shares traffic between servers of the same priority, in proportion.
+	Weight          int        `json:"weight" gorm:"not null;default:1"`
+	Status          string     `json:"status" gorm:"default:enabled;not null"`
+	ValidationError string     `json:"validation_error" gorm:"type:text"`
+	ValidatedAt     *time.Time `json:"validated_at"`
 	// The circuit breaker is separate from Status, so a passing fault never needs a manual re-enable.
 	ConsecutiveFailures int        `json:"consecutive_failures" gorm:"not null;default:0"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`

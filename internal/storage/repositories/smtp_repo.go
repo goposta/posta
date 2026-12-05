@@ -22,6 +22,9 @@ package repositories
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/rand/v2"
+	"sort"
 	"strings"
 	"time"
 
@@ -120,17 +123,33 @@ func (r *SMTPRepository) FindByScope(scope ResourceScope, limit, offset int) ([]
 	return items, total, nil
 }
 
-// FindForSender returns the server FindCandidatesForSender ranks first, whatever its circuit state.
+// FindForSender returns the highest-ranked server for sender, without weighting, whatever its circuit state.
 func (r *SMTPRepository) FindForSender(userID uint, workspaceID *uint, sender string) (*models.SMTPServer, error) {
-	candidates, err := r.FindCandidatesForSender(userID, workspaceID, sender)
+	servers, err := r.findEnabled(userID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	return &candidates[0], nil
+	ranked, err := RankSMTPServersForSender(servers, sender)
+	if err != nil {
+		return nil, err
+	}
+	return &ranked[0], nil
 }
 
-// FindCandidatesForSender returns the enabled servers of the workspace, or of the user without one, that may send as sender, best first.
+// FindCandidatesForSender returns the enabled servers that may send as sender, in the order to try them for one email.
 func (r *SMTPRepository) FindCandidatesForSender(userID uint, workspaceID *uint, sender string) ([]models.SMTPServer, error) {
+	servers, err := r.findEnabled(userID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	ranked, err := RankSMTPServersForSender(servers, sender)
+	if err != nil {
+		return nil, err
+	}
+	return WeightSMTPServers(ranked, rand.Float64), nil
+}
+
+func (r *SMTPRepository) findEnabled(userID uint, workspaceID *uint) ([]models.SMTPServer, error) {
 	q := r.db.Where("status = ?", models.SMTPStatusEnabled)
 	if workspaceID != nil {
 		q = q.Where("workspace_id = ?", *workspaceID)
@@ -141,10 +160,10 @@ func (r *SMTPRepository) FindCandidatesForSender(userID uint, workspaceID *uint,
 	if err := q.Order("id").Find(&servers).Error; err != nil {
 		return nil, err
 	}
-	return RankSMTPServersForSender(servers, sender)
+	return servers, nil
 }
 
-// RankSMTPServersForSender puts servers that list sender before those with no allowed emails, each by lowest ID, and drops the rest.
+// RankSMTPServersForSender puts servers that list sender before those with no allowed emails, each by priority then ID, and drops the rest.
 func RankSMTPServersForSender(servers []models.SMTPServer, sender string) ([]models.SMTPServer, error) {
 	if len(servers) == 0 {
 		return nil, ErrNoSMTPServer
@@ -163,11 +182,56 @@ func RankSMTPServersForSender(servers []models.SMTPServer, sender string) ([]mod
 			}
 		}
 	}
+	byPriority := func(group []models.SMTPServer) {
+		sort.SliceStable(group, func(i, j int) bool {
+			if group[i].Priority != group[j].Priority {
+				return group[i].Priority < group[j].Priority
+			}
+			return group[i].ID < group[j].ID
+		})
+	}
+	byPriority(listed)
+	byPriority(catchAll)
 	ranked := append(listed, catchAll...)
 	if len(ranked) == 0 {
 		return nil, ErrSenderNotAllowed
 	}
 	return ranked, nil
+}
+
+// WeightSMTPServers reorders each run of servers sharing a sender tier and priority by weighted random draw.
+func WeightSMTPServers(ranked []models.SMTPServer, random func() float64) []models.SMTPServer {
+	out := make([]models.SMTPServer, len(ranked))
+	copy(out, ranked)
+	for start := 0; start < len(out); {
+		end := start + 1
+		for end < len(out) && sameTier(out[start], out[end]) {
+			end++
+		}
+		if end-start > 1 {
+			weightedShuffle(out[start:end], random)
+		}
+		start = end
+	}
+	return out
+}
+
+// sameTier relies on RankSMTPServersForSender: catch-alls come after every listed server, so only the list's emptiness matters.
+func sameTier(a, b models.SMTPServer) bool {
+	return a.Priority == b.Priority && (len(a.AllowedEmails) == 0) == (len(b.AllowedEmails) == 0)
+}
+
+// weightedShuffle is Efraimidis-Spirakis sampling: sorting by u^(1/w) draws each server with probability weight/total.
+func weightedShuffle(group []models.SMTPServer, random func() float64) {
+	keys := make(map[uint]float64, len(group))
+	for _, s := range group {
+		w := s.Weight
+		if w < 1 {
+			w = 1
+		}
+		keys[s.ID] = math.Pow(random(), 1/float64(w))
+	}
+	sort.SliceStable(group, func(i, j int) bool { return keys[group[i].ID] > keys[group[j].ID] })
 }
 
 // RecordFailure counts a server-level fault and opens the circuit once threshold faults have come in a row.

@@ -49,6 +49,8 @@ type CreateSMTPRequest struct {
 		Encryption    string   `json:"encryption"`
 		MaxRetries    int      `json:"max_retries"`
 		AllowedEmails []string `json:"allowed_emails"`
+		Priority      int      `json:"priority" doc:"Lower is tried first, like MX records (0-1000, default 0)"`
+		Weight        int      `json:"weight" doc:"Share of traffic among servers of the same priority (1-100, default 1)"`
 	} `json:"body"`
 }
 type UpdateSMTPRequest struct {
@@ -61,6 +63,8 @@ type UpdateSMTPRequest struct {
 		Encryption    string    `json:"encryption"`
 		MaxRetries    *int      `json:"max_retries"`
 		AllowedEmails *[]string `json:"allowed_emails"`
+		Priority      *int      `json:"priority" doc:"Lower is tried first, like MX records (0-1000)"`
+		Weight        *int      `json:"weight" doc:"Share of traffic among servers of the same priority (1-100)"`
 		Status        string    `json:"status"`
 	} `json:"body"`
 }
@@ -149,6 +153,13 @@ func (h *SMTPHandler) Create(c *okapi.Context, req *CreateSMTPRequest) error {
 	if err := h.validateAllowedEmails(scope, req.Body.AllowedEmails); err != nil {
 		return c.AbortBadRequest(err.Error())
 	}
+	weight := req.Body.Weight
+	if weight == 0 {
+		weight = 1
+	}
+	if err := validateRouting(req.Body.Priority, weight); err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
 
 	encryption := req.Body.Encryption
 	if encryption == "" {
@@ -165,6 +176,8 @@ func (h *SMTPHandler) Create(c *okapi.Context, req *CreateSMTPRequest) error {
 		Encryption:    encryption,
 		MaxRetries:    req.Body.MaxRetries,
 		AllowedEmails: req.Body.AllowedEmails,
+		Priority:      req.Body.Priority,
+		Weight:        weight,
 	}
 
 	now := time.Now()
@@ -256,6 +269,15 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 			return c.AbortBadRequest(err.Error())
 		}
 		server.AllowedEmails = *req.Body.AllowedEmails
+	}
+	if req.Body.Priority != nil {
+		server.Priority = *req.Body.Priority
+	}
+	if req.Body.Weight != nil {
+		server.Weight = *req.Body.Weight
+	}
+	if err := validateRouting(server.Priority, server.Weight); err != nil {
+		return c.AbortBadRequest(err.Error())
 	}
 
 	if req.Body.Status != "" {
@@ -379,4 +401,14 @@ func statusAfterTest(current string, testErr error) string {
 func closeCircuit(server *models.SMTPServer) {
 	server.ConsecutiveFailures = 0
 	server.CircuitOpenUntil = nil
+}
+
+func validateRouting(priority, weight int) error {
+	if priority < 0 || priority > models.SMTPMaxPriority {
+		return fmt.Errorf("priority must be between 0 and %d", models.SMTPMaxPriority)
+	}
+	if weight < 1 || weight > models.SMTPMaxWeight {
+		return fmt.Errorf("weight must be between 1 and %d", models.SMTPMaxWeight)
+	}
+	return nil
 }
