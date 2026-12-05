@@ -125,7 +125,7 @@ func (r *SMTPRepository) FindByScope(scope ResourceScope, limit, offset int) ([]
 
 // FindForSender returns the highest-ranked server for sender, without weighting, whatever its circuit state.
 func (r *SMTPRepository) FindForSender(userID uint, workspaceID *uint, sender string) (*models.SMTPServer, error) {
-	servers, err := r.findEnabled(userID, workspaceID)
+	servers, err := r.FindEnabled(userID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (r *SMTPRepository) FindForSender(userID uint, workspaceID *uint, sender st
 
 // FindCandidatesForSender returns the enabled servers that may send as sender, in the order to try them for one email.
 func (r *SMTPRepository) FindCandidatesForSender(userID uint, workspaceID *uint, sender string) ([]models.SMTPServer, error) {
-	servers, err := r.findEnabled(userID, workspaceID)
+	servers, err := r.FindEnabled(userID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,8 @@ func (r *SMTPRepository) FindCandidatesForSender(userID uint, workspaceID *uint,
 	return WeightSMTPServers(ranked, rand.Float64), nil
 }
 
-func (r *SMTPRepository) findEnabled(userID uint, workspaceID *uint) ([]models.SMTPServer, error) {
+// FindEnabled returns the enabled servers of the workspace, or the user's own servers when workspaceID is nil.
+func (r *SMTPRepository) FindEnabled(userID uint, workspaceID *uint) ([]models.SMTPServer, error) {
 	q := r.db.Where("status = ?", models.SMTPStatusEnabled)
 	if workspaceID != nil {
 		q = q.Where("workspace_id = ?", *workspaceID)

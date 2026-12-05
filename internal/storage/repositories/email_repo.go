@@ -174,9 +174,10 @@ func (r *EmailRepository) FindByScopeFiltered(scope ResourceScope, f EmailFilter
 	return items, total, nil
 }
 
+// FindFailedForRetry covers the user's account-level emails only; workspace emails go through FindFailedForRetryByWorkspace.
 func (r *EmailRepository) FindFailedForRetry(userID uint, maxRetries int) ([]models.Email, error) {
 	var emails []models.Email
-	if err := r.db.Where("user_id = ? AND status = ? AND retry_count < ?", userID, models.EmailStatusFailed, maxRetries).
+	if err := r.db.Where("user_id = ? AND workspace_id IS NULL AND status = ? AND retry_count < ?", userID, models.EmailStatusFailed, maxRetries).
 		Order("created_at ASC").
 		Find(&emails).Error; err != nil {
 		return nil, err
