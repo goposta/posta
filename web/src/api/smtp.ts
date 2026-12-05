@@ -1,5 +1,5 @@
 import api from './client'
-import type { ApiResponse, PaginatedResponse, SmtpServer, SmtpServerInput } from './types'
+import type { ApiResponse, PaginatedResponse, SmtpServer, SmtpServerInput, SmtpServerStats, SmtpServerTotals } from './types'
 
 export const smtpApi = {
   list(page = 0, size = 20) {
@@ -19,5 +19,11 @@ export const smtpApi = {
   },
   test(id: number) {
     return api.post(`/workspaces/current/smtp-servers/${id}/test`)
+  },
+  stats(id: number, days = 30) {
+    return api.get<ApiResponse<SmtpServerStats>>(`/workspaces/current/smtp-servers/${id}/stats`, { params: { days } })
+  },
+  statsSummary(days = 30) {
+    return api.get<ApiResponse<SmtpServerTotals[]>>('/workspaces/current/smtp-servers/stats', { params: { days } })
   },
 }

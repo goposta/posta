@@ -21,6 +21,7 @@ package email
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -30,6 +31,12 @@ import (
 type fakeRecorder struct {
 	failed    []uint
 	succeeded []uint
+	outcomes  []string
+}
+
+func (f *fakeRecorder) RecordOutcome(id uint, outcome string) error {
+	f.outcomes = append(f.outcomes, fmt.Sprintf("%d:%s", id, outcome))
+	return nil
 }
 
 func (f *fakeRecorder) RecordFailure(id uint, _ string, _ int, _ time.Duration) error {
@@ -73,6 +80,9 @@ func TestSendWithFailoverMovesOnAfterServerFault(t *testing.T) {
 	if len(rec.failed) != 1 || rec.failed[0] != 1 || len(rec.succeeded) != 1 || rec.succeeded[0] != 2 {
 		t.Fatalf("failed=%v succeeded=%v", rec.failed, rec.succeeded)
 	}
+	if fmt.Sprint(rec.outcomes) != "[1:faults 2:sent]" {
+		t.Fatalf("outcomes=%v", rec.outcomes)
+	}
 }
 
 func TestSendWithFailoverStopsOnMessageRejection(t *testing.T) {
@@ -82,8 +92,8 @@ func TestSendWithFailoverStopsOnMessageRejection(t *testing.T) {
 	if !errors.Is(err, errRcpt550) || used.ID != 1 {
 		t.Fatalf("used=%v err=%v, want server 1 and the rejection", used, err)
 	}
-	if len(tried) != 1 || len(rec.failed) != 0 {
-		t.Fatalf("tried=%v failed=%v, want one attempt and no fault", tried, rec.failed)
+	if len(tried) != 1 || len(rec.failed) != 0 || fmt.Sprint(rec.outcomes) != "[1:rejected]" {
+		t.Fatalf("tried=%v failed=%v outcomes=%v, want one rejected attempt and no fault", tried, rec.failed, rec.outcomes)
 	}
 }
 
@@ -127,7 +137,7 @@ func TestSendWithFailoverAllOpen(t *testing.T) {
 	candidates[0].CircuitOpenUntil = &until
 	candidates[1].CircuitOpenUntil = &until
 	_, err := SendWithFailover(rec, candidates, sendScript(nil, &tried))
-	if !errors.Is(err, ErrSMTPUnavailable) || len(tried) != 0 {
+	if !errors.Is(err, ErrSMTPUnavailable) || len(tried) != 0 || len(rec.outcomes) != 0 {
 		t.Fatalf("err=%v tried=%v, want ErrSMTPUnavailable and no attempt", err, tried)
 	}
 }

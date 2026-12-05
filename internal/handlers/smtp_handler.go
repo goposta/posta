@@ -73,6 +73,24 @@ type DeleteSMTPRequest struct {
 type TestSMTPRequest struct {
 	ID int `param:"id"`
 }
+type SMTPStatsRequest struct {
+	ID   int `param:"id"`
+	Days int `query:"days" default:"30" doc:"Number of UTC days to cover, today included (1-365)"`
+}
+type SMTPStatsSummaryRequest struct {
+	Days int `query:"days" default:"30" doc:"Number of UTC days to cover, today included (1-365)"`
+}
+
+const maxSMTPStatsDays = 365
+
+// statsWindow turns a day count into the UTC range ending today; out-of-range values fall back to 30.
+func statsWindow(days int) (time.Time, time.Time) {
+	if days < 1 || days > maxSMTPStatsDays {
+		days = 30
+	}
+	to := time.Now().UTC()
+	return to.AddDate(0, 0, -(days - 1)), to
+}
 
 func NewSMTPHandler(repo *repositories.SMTPRepository, domainRepo *repositories.DomainRepository, audit *audit.Logger) *SMTPHandler {
 	return &SMTPHandler{repo: repo, domainRepo: domainRepo, sender: email.NewSMTPSender(), audit: audit}
@@ -175,6 +193,28 @@ func (h *SMTPHandler) Get(c *okapi.Context, req *GetSMTPRequest) error {
 	}
 
 	return ok(c, server)
+}
+
+func (h *SMTPHandler) Stats(c *okapi.Context, req *SMTPStatsRequest) error {
+	server, err := h.repo.FindByID(uint(req.ID))
+	if err != nil || !ownsResource(c, server.UserID, server.WorkspaceID) {
+		return c.AbortNotFound("SMTP server not found")
+	}
+	from, to := statsWindow(req.Days)
+	stats, err := h.repo.Stats(server.ID, from, to)
+	if err != nil {
+		return c.AbortInternalServerError("failed to load SMTP server statistics")
+	}
+	return ok(c, stats)
+}
+
+func (h *SMTPHandler) StatsSummary(c *okapi.Context, req *SMTPStatsSummaryRequest) error {
+	from, _ := statsWindow(req.Days)
+	totals, err := h.repo.StatsByScope(getScope(c), from)
+	if err != nil {
+		return c.AbortInternalServerError("failed to load SMTP server statistics")
+	}
+	return ok(c, totals)
 }
 
 func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {

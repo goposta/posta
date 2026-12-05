@@ -21,6 +21,7 @@ package repositories
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -50,7 +51,12 @@ func (r *SMTPRepository) Update(server *models.SMTPServer) error {
 }
 
 func (r *SMTPRepository) Delete(id uint) error {
-	return r.db.Delete(&models.SMTPServer{}, id).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("smtp_server_id = ?", id).Delete(&models.SMTPServerDailyStat{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.SMTPServer{}, id).Error
+	})
 }
 
 func (r *SMTPRepository) FindByID(id uint) (*models.SMTPServer, error) {
@@ -183,6 +189,130 @@ func (r *SMTPRepository) RecordSuccess(id uint) error {
 	return r.db.Model(&models.SMTPServer{}).
 		Where("id = ? AND (consecutive_failures > 0 OR circuit_open_until IS NOT NULL)", id).
 		Updates(map[string]any{"consecutive_failures": 0, "circuit_open_until": nil}).Error
+}
+
+// SMTP send outcomes counted in smtp_server_daily_stats; the values are column names.
+const (
+	SMTPOutcomeSent     = "sent"
+	SMTPOutcomeRejected = "rejected"
+	SMTPOutcomeFault    = "faults"
+)
+
+// RecordOutcome adds one attempt to today's UTC counters of the server.
+func (r *SMTPRepository) RecordOutcome(id uint, outcome string) error {
+	switch outcome {
+	case SMTPOutcomeSent, SMTPOutcomeRejected, SMTPOutcomeFault:
+	default:
+		return fmt.Errorf("unknown SMTP outcome %q", outcome)
+	}
+	now := time.Now().UTC()
+	var lastSent any
+	if outcome == SMTPOutcomeSent {
+		lastSent = now
+	}
+	return r.db.Exec(
+		"INSERT INTO smtp_server_daily_stats (smtp_server_id, day, "+outcome+", last_sent_at) VALUES (?, ?, 1, ?) "+
+			"ON CONFLICT (smtp_server_id, day) DO UPDATE SET "+outcome+" = smtp_server_daily_stats."+outcome+" + 1, "+
+			"last_sent_at = COALESCE(EXCLUDED.last_sent_at, smtp_server_daily_stats.last_sent_at)",
+		id, utcDay(now).Format("2006-01-02"), lastSent,
+	).Error
+}
+
+type SMTPServerTotals struct {
+	SMTPServerID uint       `json:"smtp_server_id"`
+	Sent         int64      `json:"sent"`
+	Rejected     int64      `json:"rejected"`
+	Faults       int64      `json:"faults"`
+	SuccessRate  float64    `json:"success_rate"`
+	LastSentAt   *time.Time `json:"last_sent_at"`
+}
+
+type SMTPServerDailyCount struct {
+	Date     string `json:"date"`
+	Sent     int64  `json:"sent"`
+	Rejected int64  `json:"rejected"`
+	Faults   int64  `json:"faults"`
+}
+
+type SMTPServerStats struct {
+	SMTPServerTotals
+	From  string                 `json:"from"`
+	To    string                 `json:"to"`
+	Daily []SMTPServerDailyCount `json:"daily"`
+}
+
+// finish sets the success rate as sent over all attempts, 0 when there were none.
+func (t *SMTPServerTotals) finish() {
+	if attempts := t.Sent + t.Rejected + t.Faults; attempts > 0 {
+		t.SuccessRate = float64(t.Sent) / float64(attempts)
+	}
+}
+
+// StatsByScope returns the totals since from for every server in scope, including servers without attempts.
+func (r *SMTPRepository) StatsByScope(scope ResourceScope, from time.Time) ([]SMTPServerTotals, error) {
+	ids := ApplyScope(r.db.Model(&models.SMTPServer{}), scope).Select("id")
+	var rows []SMTPServerTotals
+	if err := r.db.Model(&models.SMTPServerDailyStat{}).
+		Select("smtp_server_id, SUM(sent) AS sent, SUM(rejected) AS rejected, SUM(faults) AS faults, MAX(last_sent_at) AS last_sent_at").
+		Where("smtp_server_id IN (?) AND day >= ?", ids, utcDay(from).Format("2006-01-02")).
+		Group("smtp_server_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[uint]SMTPServerTotals, len(rows))
+	for _, row := range rows {
+		byID[row.SMTPServerID] = row
+	}
+	var allIDs []uint
+	if err := ApplyScope(r.db.Model(&models.SMTPServer{}), scope).Order("id").Pluck("id", &allIDs).Error; err != nil {
+		return nil, err
+	}
+	out := make([]SMTPServerTotals, 0, len(allIDs))
+	for _, id := range allIDs {
+		t := byID[id]
+		t.SMTPServerID = id
+		t.finish()
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// Stats returns the server's totals and a gapless daily series for the UTC days from..to.
+func (r *SMTPRepository) Stats(serverID uint, from, to time.Time) (*SMTPServerStats, error) {
+	var rows []models.SMTPServerDailyStat
+	if err := r.db.Where("smtp_server_id = ? AND day >= ? AND day <= ?", serverID,
+		utcDay(from).Format("2006-01-02"), utcDay(to).Format("2006-01-02")).
+		Order("day").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return buildSMTPServerStats(serverID, rows, from, to), nil
+}
+
+func buildSMTPServerStats(serverID uint, rows []models.SMTPServerDailyStat, from, to time.Time) *SMTPServerStats {
+	keys := dayKeys(from, to)
+	byDay := make(map[string]models.SMTPServerDailyStat, len(rows))
+	for _, row := range rows {
+		byDay[row.Day.Format("2006-01-02")] = row
+	}
+	stats := &SMTPServerStats{
+		SMTPServerTotals: SMTPServerTotals{SMTPServerID: serverID},
+		Daily:            make([]SMTPServerDailyCount, 0, len(keys)),
+	}
+	if len(keys) > 0 {
+		stats.From, stats.To = keys[0], keys[len(keys)-1]
+	}
+	for _, key := range keys {
+		row := byDay[key]
+		stats.Daily = append(stats.Daily, SMTPServerDailyCount{Date: key, Sent: row.Sent, Rejected: row.Rejected, Faults: row.Faults})
+		stats.Sent += row.Sent
+		stats.Rejected += row.Rejected
+		stats.Faults += row.Faults
+		if row.LastSentAt != nil && (stats.LastSentAt == nil || row.LastSentAt.After(*stats.LastSentAt)) {
+			stats.LastSentAt = row.LastSentAt
+		}
+	}
+	stats.finish()
+	return stats
 }
 
 // FindSystem ignores status: a dashboard toggle must not lock operators out of password resets and security alerts.

@@ -50,6 +50,7 @@ func Run(db *gorm.DB) error {
 		&models.TemplateLocalization{},
 		&models.Language{},
 		&models.SMTPServer{},
+		&models.SMTPServerDailyStat{},
 		&models.Server{},
 		&models.Webhook{},
 		&models.Domain{},
