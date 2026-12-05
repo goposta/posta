@@ -3,15 +3,19 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { analyticsApi } from "../../api/analytics";
+import { smtpApi, smtpServerLabel } from "../../api/smtp";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useNotificationStore } from "../../stores/notification";
 import { apiMessage } from "../../composables/apiError";
 import type {
+  BreakdownRow,
   DashboardAnalyticsResponse,
+  SmtpServer,
+  SmtpServerStats,
   ProviderBreakdownPoint,
   StatusBreakdown,
 } from "../../api/types";
-import { delta, isoDay, precedingWindow } from "./chart";
+import { delta, isoDay, precedingWindow, windowTotals } from "./chart";
 import AnalyticsHeader from "./AnalyticsHeader.vue";
 import KpiTiles, { type Kpi } from "./KpiTiles.vue";
 import DeliveryTrend from "./DeliveryTrend.vue";
@@ -19,6 +23,7 @@ import StatusMix from "./StatusMix.vue";
 import ProviderTable from "./ProviderTable.vue";
 import BounceTrend from "./BounceTrend.vue";
 import LatencyPanel from "./LatencyPanel.vue";
+import BreakdownTable, { type BreakdownColumn, type BreakdownTableRow } from "./BreakdownTable.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -38,6 +43,10 @@ const dash = ref<DashboardAnalyticsResponse | null>(null);
 const statusRows = ref<StatusBreakdown[]>([]);
 const providers = ref<ProviderBreakdownPoint[]>([]);
 const previous = ref<{ sent: number; failed: number; bounces: number; latency: number } | null>(null);
+const byTemplate = ref<BreakdownRow[]>([]);
+const byDomain = ref<BreakdownRow[]>([]);
+const smtpServers = ref<SmtpServer[]>([]);
+const smtpStats = ref<SmtpServerStats[]>([]);
 
 const updatedAt = ref<Date | null>(null);
 const nowTs = ref(Date.now());
@@ -162,16 +171,12 @@ async function load(showSpinner: boolean) {
     providers.value = provRes.data.data.providers || [];
     updatedAt.value = new Date();
 
+    void loadBreakdowns();
+
     // Loaded separately so a slow or failing prior-window query never blocks the main numbers.
     try {
       const priorRes = await analyticsApi.dashboardAnalytics(prior.from, prior.to);
-      const d = priorRes.data.data;
-      previous.value = {
-        sent: d.delivery_rate_trends.reduce((s, p) => s + p.sent, 0),
-        failed: d.delivery_rate_trends.reduce((s, p) => s + p.failed, 0),
-        bounces: d.bounce_rate_trends.reduce((s, p) => s + p.hard + p.soft + p.complaint, 0),
-        latency: d.latency_percentiles?.p90 ?? 0,
-      };
+      previous.value = windowTotals(priorRes.data.data);
     } catch {
       previous.value = null;
     }
@@ -182,6 +187,86 @@ async function load(showSpinner: boolean) {
     refreshing.value = false;
   }
 }
+
+async function loadBreakdowns() {
+  const [tpl, dom, list, st] = await Promise.allSettled([
+    analyticsApi.breakdown("template", from.value, to.value),
+    analyticsApi.breakdown("domain", from.value, to.value),
+    smtpApi.list(0, 100),
+    smtpApi.statsRange(from.value, to.value),
+  ]);
+  byTemplate.value = tpl.status === "fulfilled" ? tpl.value.data.data.rows : [];
+  byDomain.value = dom.status === "fulfilled" ? dom.value.data.data.rows : [];
+  smtpServers.value = list.status === "fulfilled" ? list.value.data.data : [];
+  smtpStats.value = st.status === "fulfilled" ? st.value.data.data : [];
+}
+
+const rateTone = (v: number | null) => (v === null ? "" : v < 90 ? "bad" : v < 95 ? "warn" : "good");
+const bounceTone = (v: number | null) => (v === null ? "" : v >= 5 ? "bad" : v >= 2 ? "warn" : "");
+
+const DELIVERY_COLUMNS: BreakdownColumn[] = [
+  { key: "total", label: "Emails", kind: "count" },
+  { key: "delivery", label: "Delivery", kind: "percent", tone: rateTone },
+  { key: "bounce", label: "Bounce", kind: "percent", tone: bounceTone },
+];
+
+const SERVER_COLUMNS: BreakdownColumn[] = [
+  { key: "sent", label: "Sent", kind: "count" },
+  { key: "rejected", label: "Rejected", kind: "count" },
+  { key: "faults", label: "Faults", kind: "count", tone: (v) => (v ? "warn" : "") },
+  { key: "success", label: "Success", kind: "percent", tone: rateTone },
+];
+
+function breakdownRows(rows: BreakdownRow[], label: (k: string) => string, query: (k: string) => string | null): BreakdownTableRow[] {
+  return rows.map((r) => {
+    const attempted = r.sent + r.failed > 0;
+    const q = query(r.key);
+    return {
+      id: r.key,
+      label: label(r.key),
+      to: q ? `/emails?q=${encodeURIComponent(`${q} after:${from.value}`)}` : undefined,
+      values: {
+        total: r.total,
+        delivery: attempted ? r.delivery_rate : null,
+        bounce: attempted ? r.bounce_rate : null,
+      },
+    };
+  });
+}
+
+const templateRows = computed(() =>
+  breakdownRows(
+    byTemplate.value,
+    (k) => k || "No template",
+    (k) => (k ? `template:${/\s/.test(k) ? `"${k}"` : k}` : null),
+  ),
+);
+
+const domainRows = computed(() =>
+  breakdownRows(
+    byDomain.value,
+    (k) => k || "Unknown",
+    (k) => (k ? `to:@${k}` : null),
+  ),
+);
+
+const serverRows = computed<BreakdownTableRow[]>(() => {
+  const names = new Map(smtpServers.value.map((s) => [s.id, smtpServerLabel(s)]));
+  return smtpStats.value
+    .filter((t) => names.has(t.smtp_server_id))
+    .sort((a, b) => b.sent + b.rejected + b.faults - (a.sent + a.rejected + a.faults))
+    .map((t) => ({
+      id: String(t.smtp_server_id),
+      label: names.get(t.smtp_server_id)!,
+      to: `/smtp-servers/${t.smtp_server_id}`,
+      values: {
+        sent: t.sent,
+        rejected: t.rejected,
+        faults: t.faults,
+        success: t.sent + t.rejected + t.faults > 0 ? t.success_rate * 100 : null,
+      },
+    }));
+});
 
 function exportCsv() {
   const lines: string[] = [];
@@ -204,6 +289,12 @@ function exportCsv() {
   }
   for (const r of providers.value) {
     lines.push(["provider", r.provider, r.sent, r.failed, r.suppressed, r.delivery_rate.toFixed(2)].map(esc).join(","));
+  }
+  for (const r of byTemplate.value) {
+    lines.push(["template", r.key, r.sent, r.failed, r.suppressed, r.delivery_rate.toFixed(2)].map(esc).join(","));
+  }
+  for (const r of byDomain.value) {
+    lines.push(["domain", r.key, r.sent, r.failed, r.suppressed, r.delivery_rate.toFixed(2)].map(esc).join(","));
   }
 
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
@@ -299,13 +390,38 @@ watch(currentWorkspaceId, () => load(true));
 
       <div class="stack">
         <DeliveryTrend :points="dash?.delivery_rate_trends ?? []" />
-        <StatusMix :rows="statusRows" />
+        <div class="pair">
+          <BreakdownTable
+            title="By SMTP server"
+            hint="From each server's own counters; faults are attempts that failover moved past"
+            :columns="SERVER_COLUMNS"
+            :rows="serverRows"
+            empty-text="This workspace has no SMTP server of its own."
+          />
+          <BreakdownTable
+            title="By template"
+            hint="One template bouncing more than the rest usually means a stale list behind it"
+            :columns="DELIVERY_COLUMNS"
+            :rows="templateRows"
+          />
+        </div>
+        <div class="pair">
+          <BreakdownTable
+            title="By recipient domain"
+            hint="First recipient's domain; a low rate points at one receiving server"
+            :columns="DELIVERY_COLUMNS"
+            :rows="domainRows"
+          />
+          <BounceTrend :points="dash?.bounce_rate_trends ?? []" />
+        </div>
         <ProviderTable :rows="providers" />
-        <BounceTrend :points="dash?.bounce_rate_trends ?? []" />
-        <LatencyPanel
-          v-if="dash?.latency_percentiles"
-          :latency="dash.latency_percentiles"
-        />
+        <div class="pair">
+          <StatusMix :rows="statusRows" />
+          <LatencyPanel
+            v-if="dash?.latency_percentiles"
+            :latency="dash.latency_percentiles"
+          />
+        </div>
       </div>
     </template>
   </div>
@@ -316,5 +432,22 @@ watch(currentWorkspaceId, () => load(true));
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.pair > * {
+  min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

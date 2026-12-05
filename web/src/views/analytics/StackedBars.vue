@@ -66,7 +66,10 @@ const stackOrder = computed(() => [...props.series].reverse());
             <slot name="tip" :point="p" :index="idx" :total="totals[idx]" />
           </div>
 
-          <div class="label">{{ showLabel(idx) ? shortDate(p.date) : "" }}</div>
+          <div
+            class="label"
+            :class="{ 'label--first': idx === 0, 'label--last': idx === points.length - 1 }"
+          >{{ showLabel(idx) ? shortDate(p.date) : "" }}</div>
         </div>
       </div>
     </div>
@@ -154,9 +157,17 @@ const stackOrder = computed(() => [...props.series].reverse());
   line-height: 20px;
   font-size: 10px;
   color: var(--text-tertiary);
-  text-align: center;
-  overflow: hidden;
   white-space: nowrap;
+  display: flex;
+  justify-content: center;
+}
+
+.label--first {
+  justify-content: flex-start;
+}
+
+.label--last {
+  justify-content: flex-end;
 }
 
 .tip {

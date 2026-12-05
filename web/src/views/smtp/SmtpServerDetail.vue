@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { smtpApi } from '../../api/smtp'
+import { smtpApi, smtpServerLabel } from '../../api/smtp'
 import { useNotificationStore } from '../../stores/notification'
 import { useConfirm } from '../../composables/useConfirm'
 import type { SmtpServer, SmtpServerInput } from '../../api/types'
@@ -20,6 +20,7 @@ const loading = ref(true)
 
 const showModal = ref(false)
 const form = ref<SmtpServerInput>({
+  name: '',
   host: '',
   port: 587,
   username: '',
@@ -49,6 +50,7 @@ async function fetchServer() {
 function openEdit() {
   if (!server.value) return
   form.value = {
+    name: server.value.name ?? '',
     host: server.value.host,
     port: server.value.port,
     username: server.value.username,
@@ -152,7 +154,7 @@ onMounted(fetchServer)
   <div>
     <div class="page-header">
       <div>
-        <h1>{{ server?.host ?? 'SMTP Server Details' }}</h1>
+        <h1>{{ server ? smtpServerLabel(server) : 'SMTP Server Details' }}</h1>
       </div>
       <div class="flex gap-2">
         <button class="btn btn-secondary" @click="router.push('/smtp-servers')">Back</button>
@@ -279,6 +281,11 @@ onMounted(fetchServer)
         </div>
         <form @submit.prevent="save">
           <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label" for="smtp-name">Name</label>
+              <input id="smtp-name" v-model="form.name" type="text" class="form-input" maxlength="100" placeholder="Transactional pool" />
+              <span class="form-hint">Optional. Shown instead of the host, so servers on the same host are told apart.</span>
+            </div>
             <div class="form-group">
               <label class="form-label">Host</label>
               <input v-model="form.host" type="text" class="form-input" placeholder="smtp.example.com" required />

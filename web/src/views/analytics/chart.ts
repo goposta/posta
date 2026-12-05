@@ -83,3 +83,29 @@ export function precedingWindow(from: string, to: string): { from: string; to: s
   priorStart.setDate(priorStart.getDate() - (days - 1));
   return { from: isoDay(priorStart), to: isoDay(priorEnd) };
 }
+
+export interface WindowTotals {
+  sent: number;
+  failed: number;
+  bounces: number;
+  latency: number;
+}
+
+export function windowTotals(d: {
+  delivery_rate_trends: { sent: number; failed: number }[];
+  bounce_rate_trends: { hard: number; soft: number; complaint: number }[];
+  latency_percentiles: { p90: number } | null;
+}): WindowTotals {
+  return {
+    sent: d.delivery_rate_trends.reduce((s, p) => s + p.sent, 0),
+    failed: d.delivery_rate_trends.reduce((s, p) => s + p.failed, 0),
+    bounces: d.bounce_rate_trends.reduce((s, p) => s + p.hard + p.soft + p.complaint, 0),
+    latency: d.latency_percentiles?.p90 ?? 0,
+  };
+}
+
+// Rates are over sent plus failed, as the dashboard and health alerts define them; null when nothing was attempted.
+export function rateOf(part: number, t: WindowTotals): number | null {
+  const attempts = t.sent + t.failed;
+  return attempts > 0 ? (part / attempts) * 100 : null;
+}

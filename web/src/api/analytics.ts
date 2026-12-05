@@ -1,5 +1,5 @@
 import api from './client'
-import type { ApiResponse, AnalyticsResponse, DashboardAnalyticsResponse, ProviderBreakdownResponse } from './types'
+import type { ApiResponse, AnalyticsResponse, BreakdownResponse, DashboardAnalyticsResponse, FailureReason, ProviderBreakdownResponse } from './types'
 
 export const analyticsApi = {
   user(from?: string, to?: string, status?: string) {
@@ -39,5 +39,13 @@ export const analyticsApi = {
     if (from) params.from = from
     if (to) params.to = to
     return api.get<ApiResponse<ProviderBreakdownResponse>>('/admin/analytics/providers', { params })
+  },
+  breakdown(by: 'template' | 'domain', from?: string, to?: string) {
+    return api.get<ApiResponse<BreakdownResponse>>('/workspaces/current/analytics/breakdown', { params: { by, from, to } })
+  },
+  failures(from?: string, to?: string, limit = 5) {
+    return api.get<ApiResponse<{ reasons: FailureReason[] }>>('/workspaces/current/analytics/failures', {
+      params: { from, to, limit },
+    })
   },
 }

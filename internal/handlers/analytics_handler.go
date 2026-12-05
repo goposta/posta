@@ -20,6 +20,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -284,6 +285,68 @@ func (h *AnalyticsHandler) AdminDashboardAnalytics(c *okapi.Context, req *Dashbo
 const maxAnalyticsRangeDays = 400
 
 // parseTimeRange is UTC on purpose: the queries bucket with AT TIME ZONE 'UTC', so the boundaries must agree.
+type BreakdownRequest struct {
+	By   string `query:"by" required:"true" enum:"template,domain" doc:"template groups by template name, domain by the first recipient's domain"`
+	From string `query:"from"`
+	To   string `query:"to"`
+}
+
+type BreakdownResponse struct {
+	By   string                      `json:"by"`
+	Rows []repositories.BreakdownRow `json:"rows"`
+}
+
+// UserBreakdown returns sent, failed, suppressed and bounced counts per template or recipient domain.
+func (h *AnalyticsHandler) UserBreakdown(c *okapi.Context, req *BreakdownRequest) error {
+	scope := getScope(c)
+	if scope.WorkspaceID == nil {
+		return c.AbortBadRequest("no active workspace")
+	}
+	from, to, err := parseTimeRange(req.From, req.To)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
+	rows, err := h.repo.WorkspaceBreakdown(*scope.WorkspaceID, from, to, req.By)
+	if errors.Is(err, repositories.ErrUnknownBreakdown) {
+		return c.AbortBadRequest(err.Error())
+	}
+	if err != nil {
+		return c.AbortInternalServerError("failed to fetch breakdown")
+	}
+	return ok(c, BreakdownResponse{By: req.By, Rows: rows})
+}
+
+type FailureReasonsRequest struct {
+	From  string `query:"from"`
+	To    string `query:"to"`
+	Limit int    `query:"limit" default:"5" doc:"Most reasons to return (1-50)"`
+}
+
+type FailureReasonsResponse struct {
+	Reasons []repositories.FailureReason `json:"reasons"`
+}
+
+// UserFailureReasons groups the failed emails of the window by error, with recipient addresses masked.
+func (h *AnalyticsHandler) UserFailureReasons(c *okapi.Context, req *FailureReasonsRequest) error {
+	scope := getScope(c)
+	if scope.WorkspaceID == nil {
+		return c.AbortBadRequest("no active workspace")
+	}
+	from, to, err := parseTimeRange(req.From, req.To)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
+	limit := req.Limit
+	if limit < 1 || limit > 50 {
+		limit = 5
+	}
+	reasons, err := h.repo.WorkspaceFailureReasons(*scope.WorkspaceID, from, to, limit)
+	if err != nil {
+		return c.AbortInternalServerError("failed to fetch failure reasons")
+	}
+	return ok(c, FailureReasonsResponse{Reasons: reasons})
+}
+
 func parseTimeRange(fromStr, toStr string) (time.Time, time.Time, error) {
 	now := time.Now().UTC()
 	to := endOfUTCDay(now)

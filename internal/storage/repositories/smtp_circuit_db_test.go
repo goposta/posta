@@ -111,12 +111,13 @@ func TestSMTPServerStatsCounters(t *testing.T) {
 	}
 
 	ws := f.ws
-	totals, err := repo.StatsByScope(repositories.ResourceScope{UserID: f.user, WorkspaceID: &ws}, now.AddDate(0, 0, -29))
+	totals, err := repo.StatsByScope(repositories.ResourceScope{UserID: f.user, WorkspaceID: &ws}, now.AddDate(0, 0, -29), now)
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
-	if len(totals) != 2 || totals[0].SMTPServerID != busy.ID || totals[0].Sent != 3 || totals[1].SMTPServerID != idle.ID || totals[1].Sent != 0 {
-		t.Fatalf("summary = %+v, want busy with 3 sent and idle with none, and no foreign server", totals)
+	if len(totals) != 2 || totals[0].SMTPServerID != busy.ID || totals[0].Sent != 3 || totals[1].SMTPServerID != idle.ID || totals[1].Sent != 0 ||
+		len(totals[0].Daily) != 30 || totals[0].Daily[29].Sent != 3 {
+		t.Fatalf("summary = %+v, want busy with 3 sent today and idle with none, and no foreign server", totals)
 	}
 
 	sent := &models.Email{UserID: f.user, WorkspaceID: &f.ws, Sender: "a@test.local", Recipients: []string{"b@test.local"},

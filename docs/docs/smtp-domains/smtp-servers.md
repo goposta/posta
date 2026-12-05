@@ -24,6 +24,7 @@ curl -X POST http://localhost:9000/api/v1/workspaces/current/smtp-servers \
   -H "X-Posta-Workspace-Id: 1" \
   -H "Content-Type: application/json" \
   -d '{
+    "name": "Transactional",
     "host": "smtp.gmail.com",
     "port": 587,
     "username": "your-email@gmail.com",
@@ -33,6 +34,8 @@ curl -X POST http://localhost:9000/api/v1/workspaces/current/smtp-servers \
     "allowed_emails": ["noreply@yourdomain.com", "alerts@yourdomain.com"]
   }'
 ```
+
+`name` is optional, up to 100 characters. The dashboard shows it instead of the host, which tells apart several servers on the same host.
 
 ### Encryption Options
 
@@ -59,6 +62,32 @@ When a workspace has several enabled SMTP servers, Posta picks one per email fro
 When several servers qualify at the same step, priority and weight decide between them (see below).
 
 The shared servers an operator configures are used only when the workspace has no enabled SMTP server of its own.
+
+To see which servers an address would use, in order, and why the others are left out:
+
+```bash
+curl "http://localhost:9000/api/v1/workspaces/current/smtp-servers/resolve?sender=billing@yourdomain.com" \
+  -H "Authorization: Bearer <jwt>" \
+  -H "X-Posta-Workspace-Id: 1"
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "sender": "billing@yourdomain.com",
+    "candidates": [
+      {"id": 3, "name": "Billing", "host": "smtp.example.com", "priority": 0, "weight": 1, "match": "listed"},
+      {"id": 4, "name": "Backup", "host": "smtp2.example.com", "priority": 10, "weight": 1, "match": "any_sender", "paused_until": "2026-12-05T18:53:00Z"}
+    ],
+    "skipped": [
+      {"id": 5, "name": "Alerts", "host": "smtp.example.com", "reason": "sender_not_allowed"}
+    ]
+  }
+}
+```
+
+`match` is `listed` when the server's `allowed_emails` names the sender and `any_sender` when its list is empty. A skipped server's `reason` is `disabled`, `invalid` (its connection test fails) or `sender_not_allowed`. When no server would send, `problem` is `no_enabled_server` or `sender_not_allowed`. Servers of the same priority and match are drawn by weight for each email, so their order in a real send can differ from this one. The **Which server sends as** box on the SMTP Servers page runs this check.
 
 ## Priority and Weight
 
@@ -99,12 +128,12 @@ Posta counts every send attempt per SMTP server and per day (UTC):
 
 The success rate is `sent` divided by all attempts. The counters are kept separately from the email log, so they stay when old emails are cleaned up, and are deleted with the server.
 
-The SMTP server list shows each server's sent count and success rate for the last 30 days. A server's detail page shows its totals, last send and a daily chart for 7, 30 or 90 days.
+Each server on the SMTP Servers page shows its sent count, success rate, faults and a daily chart for the last 30 days. A server's detail page shows its totals, last send and a daily chart for 7, 30 or 90 days.
 
 Through the API:
 
 ```bash
-# Totals for every SMTP server of the workspace
+# Totals and daily counts for every SMTP server of the workspace
 curl "http://localhost:9000/api/v1/workspaces/current/smtp-servers/stats?days=30" \
   -H "Authorization: Bearer <jwt>" \
   -H "X-Posta-Workspace-Id: 1"
@@ -115,7 +144,9 @@ curl "http://localhost:9000/api/v1/workspaces/current/smtp-servers/3/stats?days=
   -H "X-Posta-Workspace-Id: 1"
 ```
 
-`days` covers today and the days before it, from 1 to 365 (default 30).
+`days` covers today and the days before it, from 1 to 365 (default 30). The summary also takes `from` and `to` dates (`YYYY-MM-DD`, UTC) for a fixed range, as the analytics page uses, in place of `days`.
+
+The SMTP Servers page groups servers by priority, shows how weight splits mail between servers of the same priority and sender rule, and keeps disabled servers in a collapsed list at the bottom.
 
 :::note
 Passwords are never returned in API responses.

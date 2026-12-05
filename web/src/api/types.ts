@@ -373,6 +373,7 @@ export interface SharedServerInput {
 export interface SmtpServer {
   id: number
   user_id: number
+  name: string
   host: string
   port: number
   username: string
@@ -414,7 +415,61 @@ export interface SmtpServerStats extends SmtpServerTotals {
   daily: SmtpServerDailyCount[]
 }
 
+export interface SmtpCandidate {
+  id: number
+  name: string
+  host: string
+  priority: number
+  weight: number
+  match: 'listed' | 'any_sender'
+  paused_until?: string
+}
+
+export interface SmtpSkipped {
+  id: number
+  name: string
+  host: string
+  reason: 'disabled' | 'invalid' | 'sender_not_allowed'
+}
+
+export interface SmtpResolution {
+  sender: string
+  candidates: SmtpCandidate[]
+  skipped: SmtpSkipped[]
+  problem?: 'no_enabled_server' | 'sender_not_allowed'
+}
+
+export interface EmailStatusCount {
+  status: Email['status']
+  count: number
+}
+
+export interface BreakdownRow {
+  key: string
+  sent: number
+  failed: number
+  suppressed: number
+  bounced: number
+  total: number
+  delivery_rate: number
+  bounce_rate: number
+}
+
+export interface BreakdownResponse {
+  by: 'template' | 'domain'
+  rows: BreakdownRow[]
+}
+
+export type FailureKind = 'rejected' | 'temporary' | 'server' | 'setup' | 'other'
+
+export interface FailureReason {
+  reason: string
+  kind: FailureKind
+  count: number
+}
+
 export interface SmtpServerInput {
+  name?: string
   host: string
   port: number
   username: string

@@ -116,67 +116,83 @@ func (r *EmailRepository) FindByScopeFiltered(scope ResourceScope, f EmailFilter
 	var items []models.Email
 	var total int64
 
-	apply := func(q *gorm.DB) *gorm.DB {
-		q = ApplyScope(q, scope)
-		if f.Sender != "" {
-			q = q.Where("LOWER(sender) LIKE ?", likePattern(f.Sender))
-		}
-		if f.Recipient != "" {
-			q = q.Where("EXISTS (SELECT 1 FROM unnest(recipients) AS r WHERE LOWER(r) LIKE ?)",
-				likePattern(f.Recipient))
-		}
-		if f.Subject != "" {
-			q = q.Where("LOWER(subject) LIKE ?", likePattern(f.Subject))
-		}
-		if f.Text != "" {
-			pat := likePattern(f.Text)
-			q = q.Where("(LOWER(subject) LIKE ? OR EXISTS (SELECT 1 FROM unnest(recipients) AS r WHERE LOWER(r) LIKE ?))",
-				pat, pat)
-		}
-		if f.Template != "" {
-			q = q.Where("LOWER(template_name) LIKE ?", likePattern(f.Template))
-		}
-		if len(f.Providers) > 0 {
-			cond, args := likeAny("LOWER(provider)", f.Providers)
-			q = q.Where(cond, args...)
-		}
-		if len(f.Servers) > 0 {
-			hostCond, hostArgs := likeAny("LOWER(smtp_hostname)", f.Servers)
-			nameCond, nameArgs := likeAny("LOWER(s.name)", f.Servers)
-			q = q.Where("(("+hostCond+") OR EXISTS (SELECT 1 FROM smtp_servers s WHERE s.id = emails.smtp_server_id AND ("+nameCond+")))",
-				append(hostArgs, nameArgs...)...)
-		}
-		if len(f.ServerIDs) > 0 {
-			q = q.Where("smtp_server_id IN ?", f.ServerIDs)
-		}
-		if len(f.APIKeys) > 0 {
-			cond, args := likeAny("LOWER(k.name)", f.APIKeys)
-			q = q.Where("EXISTS (SELECT 1 FROM api_keys k WHERE k.id = emails.api_key_id AND "+cond+")", args...)
-		}
-		if len(f.Statuses) > 0 {
-			q = q.Where("status IN ?", f.Statuses)
-		}
-		if f.HasAttachment {
-			q = q.Where("attachments_json <> '' AND attachments_json <> '[]'")
-		}
-		if f.After != nil {
-			q = q.Where("created_at >= ?", *f.After)
-		}
-		if f.Before != nil {
-			q = q.Where("created_at < ?", *f.Before)
-		}
-		return q
-	}
+	applyEmailFilter(r.db.Model(&models.Email{}), scope, f).Count(&total)
 
-	apply(r.db.Model(&models.Email{})).Count(&total)
-
-	if err := apply(r.db).
+	if err := applyEmailFilter(r.db, scope, f).
 		Order(orderClause(sort)).
 		Limit(limit).Offset(offset).
 		Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+type EmailStatusCount struct {
+	Status string `json:"status"`
+	Count  int64  `json:"count"`
+}
+
+// StatusCountsFiltered counts the emails matching f per status, ignoring f's own status filter so every tab keeps its count.
+func (r *EmailRepository) StatusCountsFiltered(scope ResourceScope, f EmailFilter) ([]EmailStatusCount, error) {
+	f.Statuses = nil
+	var rows []EmailStatusCount
+	err := applyEmailFilter(r.db.Model(&models.Email{}), scope, f).
+		Select("status, COUNT(*) AS count").
+		Group("status").Order("status").
+		Scan(&rows).Error
+	return rows, err
+}
+
+func applyEmailFilter(q *gorm.DB, scope ResourceScope, f EmailFilter) *gorm.DB {
+	q = ApplyScope(q, scope)
+	if f.Sender != "" {
+		q = q.Where("LOWER(sender) LIKE ?", likePattern(f.Sender))
+	}
+	if f.Recipient != "" {
+		q = q.Where("EXISTS (SELECT 1 FROM unnest(recipients) AS r WHERE LOWER(r) LIKE ?)",
+			likePattern(f.Recipient))
+	}
+	if f.Subject != "" {
+		q = q.Where("LOWER(subject) LIKE ?", likePattern(f.Subject))
+	}
+	if f.Text != "" {
+		pat := likePattern(f.Text)
+		q = q.Where("(LOWER(subject) LIKE ? OR EXISTS (SELECT 1 FROM unnest(recipients) AS r WHERE LOWER(r) LIKE ?))",
+			pat, pat)
+	}
+	if f.Template != "" {
+		q = q.Where("LOWER(template_name) LIKE ?", likePattern(f.Template))
+	}
+	if len(f.Providers) > 0 {
+		cond, args := likeAny("LOWER(provider)", f.Providers)
+		q = q.Where(cond, args...)
+	}
+	if len(f.Servers) > 0 {
+		hostCond, hostArgs := likeAny("LOWER(smtp_hostname)", f.Servers)
+		nameCond, nameArgs := likeAny("LOWER(s.name)", f.Servers)
+		q = q.Where("(("+hostCond+") OR EXISTS (SELECT 1 FROM smtp_servers s WHERE s.id = emails.smtp_server_id AND ("+nameCond+")))",
+			append(hostArgs, nameArgs...)...)
+	}
+	if len(f.ServerIDs) > 0 {
+		q = q.Where("smtp_server_id IN ?", f.ServerIDs)
+	}
+	if len(f.APIKeys) > 0 {
+		cond, args := likeAny("LOWER(k.name)", f.APIKeys)
+		q = q.Where("EXISTS (SELECT 1 FROM api_keys k WHERE k.id = emails.api_key_id AND "+cond+")", args...)
+	}
+	if len(f.Statuses) > 0 {
+		q = q.Where("status IN ?", f.Statuses)
+	}
+	if f.HasAttachment {
+		q = q.Where("attachments_json <> '' AND attachments_json <> '[]'")
+	}
+	if f.After != nil {
+		q = q.Where("created_at >= ?", *f.After)
+	}
+	if f.Before != nil {
+		q = q.Where("created_at < ?", *f.Before)
+	}
+	return q
 }
 
 // FindFailedForRetry covers the user's account-level emails only; workspace emails go through FindFailedForRetryByWorkspace.

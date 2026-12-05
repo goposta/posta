@@ -310,6 +310,19 @@ func (h *EmailHandler) List(c *okapi.Context, req *ListRequest) error {
 	return paginated(c, emails, total, page, size)
 }
 
+type EmailStatusCountsRequest struct {
+	Q string `query:"q" doc:"Search query, as for listing emails; its status: filter is ignored"`
+}
+
+// StatusCounts gives the per-status totals for a search, for status tabs that keep their numbers while one is selected.
+func (h *EmailHandler) StatusCounts(c *okapi.Context, req *EmailStatusCountsRequest) error {
+	counts, err := h.emailRepo.StatusCountsFiltered(getScope(c), repositories.ParseSearchQuery(req.Q))
+	if err != nil {
+		return c.AbortInternalServerError("failed to count emails")
+	}
+	return ok(c, counts)
+}
+
 func (h *EmailHandler) Get(c *okapi.Context, req *GetEmailRequest) error {
 	em, err := h.emailRepo.FindByUUIDWithAPIKey(req.ID)
 	if err != nil || !ownsResource(c, em.UserID, em.WorkspaceID) {

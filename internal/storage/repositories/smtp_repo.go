@@ -316,31 +316,28 @@ func (t *SMTPServerTotals) finish() {
 	}
 }
 
-// StatsByScope returns the totals since from for every server in scope, including servers without attempts.
-func (r *SMTPRepository) StatsByScope(scope ResourceScope, from time.Time) ([]SMTPServerTotals, error) {
-	ids := ApplyScope(r.db.Model(&models.SMTPServer{}), scope).Select("id")
-	var rows []SMTPServerTotals
-	if err := r.db.Model(&models.SMTPServerDailyStat{}).
-		Select("smtp_server_id, SUM(sent) AS sent, SUM(rejected) AS rejected, SUM(faults) AS faults, MAX(last_sent_at) AS last_sent_at").
-		Where("smtp_server_id IN (?) AND day >= ?", ids, utcDay(from).Format("2006-01-02")).
-		Group("smtp_server_id").
-		Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	byID := make(map[uint]SMTPServerTotals, len(rows))
-	for _, row := range rows {
-		byID[row.SMTPServerID] = row
-	}
+// StatsByScope returns the totals and gapless daily series for the UTC days from..to of every server in scope, including servers without attempts.
+func (r *SMTPRepository) StatsByScope(scope ResourceScope, from, to time.Time) ([]SMTPServerStats, error) {
 	var allIDs []uint
 	if err := ApplyScope(r.db.Model(&models.SMTPServer{}), scope).Order("id").Pluck("id", &allIDs).Error; err != nil {
 		return nil, err
 	}
-	out := make([]SMTPServerTotals, 0, len(allIDs))
+	if len(allIDs) == 0 {
+		return []SMTPServerStats{}, nil
+	}
+	var rows []models.SMTPServerDailyStat
+	if err := r.db.Where("smtp_server_id IN ? AND day >= ? AND day <= ?", allIDs,
+		utcDay(from).Format("2006-01-02"), utcDay(to).Format("2006-01-02")).
+		Order("day").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	byServer := make(map[uint][]models.SMTPServerDailyStat, len(allIDs))
+	for _, row := range rows {
+		byServer[row.SMTPServerID] = append(byServer[row.SMTPServerID], row)
+	}
+	out := make([]SMTPServerStats, 0, len(allIDs))
 	for _, id := range allIDs {
-		t := byID[id]
-		t.SMTPServerID = id
-		t.finish()
-		out = append(out, t)
+		out = append(out, *buildSMTPServerStats(id, byServer[id], from, to))
 	}
 	return out, nil
 }
