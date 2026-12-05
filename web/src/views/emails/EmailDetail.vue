@@ -128,7 +128,10 @@ function parseHeaders(json: string): Record<string, string> | null {
               </tr>
               <tr>
                 <td style="font-weight: 600">SMTP Server</td>
-                <td>{{ email.smtp_hostname || 'N/A' }}</td>
+                <td>
+                  <router-link v-if="email.smtp_server_id" :to="{ name: 'smtp-server-detail', params: { id: email.smtp_server_id } }">{{ email.smtp_hostname || `Server #${email.smtp_server_id}` }}</router-link>
+                  <template v-else>{{ email.smtp_hostname || 'N/A' }}</template>
+                </td>
               </tr>
               <tr>
                 <td style="font-weight: 600">Template</td>

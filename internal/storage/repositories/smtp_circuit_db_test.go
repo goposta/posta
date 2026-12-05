@@ -119,8 +119,19 @@ func TestSMTPServerStatsCounters(t *testing.T) {
 		t.Fatalf("summary = %+v, want busy with 3 sent and idle with none, and no foreign server", totals)
 	}
 
+	sent := &models.Email{UserID: f.user, WorkspaceID: &f.ws, Sender: "a@test.local", Recipients: []string{"b@test.local"},
+		Subject: "s", SMTPHostname: busy.Host, SMTPServerID: &busy.ID}
+	if err := tx.Create(sent).Error; err != nil {
+		t.Fatalf("create email: %v", err)
+	}
+
 	if err := repo.Delete(busy.ID); err != nil {
 		t.Fatalf("delete: %v", err)
+	}
+	var kept models.Email
+	tx.First(&kept, sent.ID)
+	if kept.SMTPServerID != nil || kept.SMTPHostname != busy.Host {
+		t.Fatalf("email after deleting its server: server_id=%v host=%q, want nil and the hostname kept", kept.SMTPServerID, kept.SMTPHostname)
 	}
 	var left int64
 	tx.Model(&models.SMTPServerDailyStat{}).Where("smtp_server_id = ?", busy.ID).Count(&left)

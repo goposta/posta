@@ -58,6 +58,9 @@ func (r *SMTPRepository) Delete(id uint) error {
 		if err := tx.Where("smtp_server_id = ?", id).Delete(&models.SMTPServerDailyStat{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Model(&models.Email{}).Where("smtp_server_id = ?", id).Update("smtp_server_id", nil).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&models.SMTPServer{}, id).Error
 	})
 }

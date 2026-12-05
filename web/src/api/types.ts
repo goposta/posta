@@ -51,6 +51,7 @@ export interface Email {
   api_key_id: number
   api_key_name?: string
   smtp_hostname: string | null
+  smtp_server_id?: number | null
   sender: string
   recipients: string[]
   subject: string

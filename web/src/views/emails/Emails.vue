@@ -236,7 +236,7 @@ function formatDate(date: string | null) {
             <input
               v-model="queryText"
               class="form-input filters__search-input"
-              placeholder="Search — from: to: subject: template: provider: server: key: has:attachment after: before: status:"
+              placeholder="Search — from: to: subject: template: provider: server: server_id: key: has:attachment after: before: status:"
               @input="onSearchInput"
               @keyup.enter="applySearch"
             />

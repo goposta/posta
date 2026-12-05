@@ -814,6 +814,7 @@ func (s *Service) sendSync(em *models.Email, userID uint, workspaceID *uint, req
 	})
 	if smtpServer != nil {
 		em.SMTPHostname = smtpServer.Host
+		em.SMTPServerID = &smtpServer.ID
 	}
 	if err != nil {
 		em.Status = models.EmailStatusFailed

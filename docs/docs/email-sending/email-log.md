@@ -56,7 +56,8 @@ searched (it may be stored as a blob or redacted).
 | `to:` | Any recipient | `to:bob@example.com` |
 | `template:` | Template name | `template:welcome` |
 | `provider:` | Mailbox provider of the first recipient (Gmail, Yandex, Other, …), comma-separated | `provider:gmail,yandex` |
-| `server:` | SMTP server hostname used to send, comma-separated | `server:smtp.acme.com` |
+| `server:` | Hostname or name of the SMTP server used to send, comma-separated | `server:smtp.acme.com`, `server:billing` |
+| `server_id:` | ID of the workspace SMTP server used to send, comma-separated, exact | `server_id:3` |
 | `key:` | Name of the API key used to send, comma-separated | `key:billing` |
 | `has:attachment` | Emails that have attachments | `has:attachment` |
 | `status:` | One or more statuses (comma-separated) | `status:failed,suppressed` |
@@ -71,7 +72,12 @@ searched (it may be stored as a blob or redacted).
 - Use `*` as a wildcard: `to:*@example.com` matches addresses ending in
   `@example.com`; `subject:invoice*` matches subjects that start with "invoice".
 - Wrap multi-word values in quotes: `subject:"payment failed"`.
-- `status:`, `provider:`, `server:` and `key:` accept a comma-separated list;
+- `server_id:` matches exactly. Each email records the workspace SMTP server
+  that sent it, so after failover it names the server that delivered, not the
+  first one tried. Emails sent before this was recorded, and emails sent through
+  a shared server, have no server ID; `server:` still finds them by hostname.
+  The **View Emails** button on an SMTP server's page runs this search.
+- `status:`, `provider:`, `server:`, `server_id:` and `key:` accept a comma-separated list;
   an email matches if it matches **any** of the listed values. See
   [Email Status](/docs/email-sending/email-status) for the status values.
 - Dates bound `created_at`. A `YYYY-MM-DD` value is treated as a whole day, so

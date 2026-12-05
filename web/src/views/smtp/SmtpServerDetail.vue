@@ -253,6 +253,7 @@ onMounted(fetchServer)
         <div class="card-body">
           <div class="flex gap-2">
             <button v-if="wsStore.canEdit" class="btn btn-primary" @click="openEdit">Edit</button>
+            <button class="btn btn-secondary" @click="router.push({ path: '/emails', query: { q: `server_id:${server.id}` } })">View Emails</button>
             <button v-if="wsStore.canEdit" class="btn btn-secondary" @click="testServer">Test Connection</button>
             <button
               v-if="wsStore.canEdit"
