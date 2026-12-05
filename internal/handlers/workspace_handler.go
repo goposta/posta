@@ -20,6 +20,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -30,7 +31,9 @@ import (
 	"github.com/goposta/posta/internal/services/audit"
 	"github.com/goposta/posta/internal/services/notification"
 	"github.com/goposta/posta/internal/services/workspace"
+	"github.com/goposta/posta/internal/storage/blob"
 	"github.com/goposta/posta/internal/storage/repositories"
+	"github.com/jkaninda/logger"
 	"github.com/jkaninda/okapi"
 	"gorm.io/gorm"
 )
@@ -44,7 +47,10 @@ type WorkspaceHandler struct {
 	appURL        string
 	audit         *audit.Logger
 	seeder        workspaceSeeder
+	blobStore     blob.Store
 }
+
+func (h *WorkspaceHandler) SetBlobStore(bs blob.Store) { h.blobStore = bs }
 
 // workspaceSeeder is optional: without one, workspaces are simply created empty.
 type workspaceSeeder interface {
@@ -349,8 +355,15 @@ func (h *WorkspaceHandler) Delete(c *okapi.Context) error {
 		return c.AbortBadRequest("this is your only workspace; create another before deleting this one")
 	}
 
-	if err := h.workspaceRepo.Delete(uint(wsID)); err != nil {
+	blobKeys, err := h.workspaceRepo.Delete(uint(wsID))
+	if err != nil {
 		return c.AbortInternalServerError("failed to delete workspace")
+	}
+	if len(blobKeys) > 0 && h.blobStore != nil {
+		go func() {
+			n := blob.DeleteKeys(context.Background(), h.blobStore, blobKeys)
+			logger.Info("workspace deleted: removed stored files", "workspace_id", wsID, "deleted", n, "total", len(blobKeys))
+		}()
 	}
 
 	h.logAudit(c, ws.ID, "workspace.deleted", "Workspace deleted: "+ws.DisplayName, map[string]any{metaName: ws.Name})

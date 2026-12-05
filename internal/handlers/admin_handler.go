@@ -35,6 +35,7 @@ import (
 	"github.com/goposta/posta/internal/services/settings"
 	"github.com/goposta/posta/internal/services/workermon"
 	"github.com/goposta/posta/internal/services/workspaceprovision"
+	"github.com/goposta/posta/internal/storage/blob"
 	"github.com/goposta/posta/internal/storage/repositories"
 	"github.com/hibiken/asynq"
 	"github.com/jkaninda/logger"
@@ -45,6 +46,7 @@ import (
 )
 
 type AdminHandler struct {
+	blobStore      blob.Store
 	db             *gorm.DB
 	cache          *cache.Cache
 	userRepo       *repositories.UserRepository
@@ -63,6 +65,8 @@ type AdminHandler struct {
 	sessionRepo    *repositories.SessionRepository
 	sessionStore   *session.Store
 }
+
+func (h *AdminHandler) SetBlobStore(bs blob.Store) { h.blobStore = bs }
 
 func (h *AdminHandler) SetMigrator(m *workspaceprovision.Service) {
 	h.migrator = m
@@ -319,8 +323,12 @@ func (h *AdminHandler) ForceDeleteUser(c *okapi.Context, req *AdminDeleteUserReq
 		return c.AbortBadRequest("user must be disabled before force deletion")
 	}
 
-	if err := h.userRepo.DeleteAllUserData(uint(req.ID)); err != nil {
+	blobKeys, err := h.userRepo.DeleteAllUserData(uint(req.ID))
+	if err != nil {
 		return c.AbortInternalServerError("failed to delete user data")
+	}
+	if len(blobKeys) > 0 && h.blobStore != nil {
+		go blob.DeleteKeys(context.Background(), h.blobStore, blobKeys)
 	}
 
 	if h.bus != nil {

@@ -212,7 +212,9 @@ DELETE /api/v1/workspaces/current
 }
 ```
 
-`DELETE` removes the workspace and returns `204`.
+`DELETE` removes the workspace and returns `204`. Deletion is permanent and takes everything in the workspace with it: SMTP servers and their statistics, API keys and SMTP credentials, emails, bounces and suppressions, templates, campaigns, subscribers, contacts, domains, inbound email, forms and messages, chat, webhooks, teams and the workspace's SSO settings. Stored attachments and raw inbound messages are removed from blob storage too. API keys of the workspace stop working at once. The audit entry recording the deletion is kept.
+
+Deleting a user account works the same way for every workspace that user owns, including the data other members created in it.
 
 Two workspaces refuse deletion:
 

@@ -23,6 +23,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+
+	"github.com/jkaninda/logger"
 )
 
 // Store abstracts object/blob storage for email attachments.
@@ -56,4 +58,23 @@ func New(cfg Config) (Store, error) {
 	default:
 		return nil, fmt.Errorf("unsupported blob storage provider: %q", cfg.Provider)
 	}
+}
+
+// DeleteKeys is best effort: a blob left behind costs storage, never correctness, so failures are only logged.
+func DeleteKeys(ctx context.Context, store Store, keys []string) int {
+	if store == nil {
+		return 0
+	}
+	deleted := 0
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if err := store.Delete(ctx, key); err != nil {
+			logger.Warn("blob: failed to delete", "key", key, "error", err)
+			continue
+		}
+		deleted++
+	}
+	return deleted
 }
