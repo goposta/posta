@@ -22,6 +22,7 @@ package repositories
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/goposta/posta/internal/models"
 	"gorm.io/gorm"
@@ -113,8 +114,17 @@ func (r *SMTPRepository) FindByScope(scope ResourceScope, limit, offset int) ([]
 	return items, total, nil
 }
 
-// FindForSender returns the enabled server of the workspace, or of the user without one, that may send as sender.
+// FindForSender returns the server FindCandidatesForSender ranks first, whatever its circuit state.
 func (r *SMTPRepository) FindForSender(userID uint, workspaceID *uint, sender string) (*models.SMTPServer, error) {
+	candidates, err := r.FindCandidatesForSender(userID, workspaceID, sender)
+	if err != nil {
+		return nil, err
+	}
+	return &candidates[0], nil
+}
+
+// FindCandidatesForSender returns the enabled servers of the workspace, or of the user without one, that may send as sender, best first.
+func (r *SMTPRepository) FindCandidatesForSender(userID uint, workspaceID *uint, sender string) ([]models.SMTPServer, error) {
 	q := r.db.Where("status = ?", models.SMTPStatusEnabled)
 	if workspaceID != nil {
 		q = q.Where("workspace_id = ?", *workspaceID)
@@ -125,34 +135,54 @@ func (r *SMTPRepository) FindForSender(userID uint, workspaceID *uint, sender st
 	if err := q.Order("id").Find(&servers).Error; err != nil {
 		return nil, err
 	}
-	return SelectSMTPServerForSender(servers, sender)
+	return RankSMTPServersForSender(servers, sender)
 }
 
-// SelectSMTPServerForSender prefers a server that lists sender over one with no allowed emails, then the lowest ID.
-func SelectSMTPServerForSender(servers []models.SMTPServer, sender string) (*models.SMTPServer, error) {
+// RankSMTPServersForSender puts servers that list sender before those with no allowed emails, each by lowest ID, and drops the rest.
+func RankSMTPServersForSender(servers []models.SMTPServer, sender string) ([]models.SMTPServer, error) {
 	if len(servers) == 0 {
 		return nil, ErrNoSMTPServer
 	}
 	sender = strings.ToLower(strings.TrimSpace(sender))
-	var catchAll *models.SMTPServer
-	for i := range servers {
-		srv := &servers[i]
+	var listed, catchAll []models.SMTPServer
+	for _, srv := range servers {
 		if len(srv.AllowedEmails) == 0 {
-			if catchAll == nil {
-				catchAll = srv
-			}
+			catchAll = append(catchAll, srv)
 			continue
 		}
 		for _, e := range srv.AllowedEmails {
 			if strings.ToLower(strings.TrimSpace(e)) == sender {
-				return srv, nil
+				listed = append(listed, srv)
+				break
 			}
 		}
 	}
-	if catchAll != nil {
-		return catchAll, nil
+	ranked := append(listed, catchAll...)
+	if len(ranked) == 0 {
+		return nil, ErrSenderNotAllowed
 	}
-	return nil, ErrSenderNotAllowed
+	return ranked, nil
+}
+
+// RecordFailure counts a server-level fault and opens the circuit once threshold faults have come in a row.
+func (r *SMTPRepository) RecordFailure(id uint, reason string, threshold int, cooldown time.Duration) error {
+	now := time.Now()
+	return r.db.Model(&models.SMTPServer{}).Where("id = ?", id).Updates(map[string]any{
+		"consecutive_failures": gorm.Expr("consecutive_failures + 1"),
+		"last_failure_at":      now,
+		"last_failure_error":   reason,
+		"circuit_open_until": gorm.Expr(
+			"CASE WHEN consecutive_failures + 1 >= ? THEN ?::timestamptz ELSE circuit_open_until END",
+			threshold, now.Add(cooldown),
+		),
+	}).Error
+}
+
+// RecordSuccess closes the circuit; the filter skips the write on the common healthy path.
+func (r *SMTPRepository) RecordSuccess(id uint) error {
+	return r.db.Model(&models.SMTPServer{}).
+		Where("id = ? AND (consecutive_failures > 0 OR circuit_open_until IS NOT NULL)", id).
+		Updates(map[string]any{"consecutive_failures": 0, "circuit_open_until": nil}).Error
 }
 
 // FindSystem ignores status: a dashboard toggle must not lock operators out of password resets and security alerts.

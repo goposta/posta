@@ -793,7 +793,7 @@ func (s *Service) Send(ctx context.Context, userID, apiKeyID uint, workspaceID *
 }
 
 func (s *Service) sendSync(em *models.Email, userID uint, workspaceID *uint, req *SendRequest) (*SendResponse, error) {
-	smtpServer, err := s.smtpRepo.FindForSender(userID, workspaceID, extractEmail(req.From))
+	candidates, err := s.smtpRepo.FindCandidatesForSender(userID, workspaceID, extractEmail(req.From))
 	if err != nil {
 		msg := "no SMTP server configured"
 		if errors.Is(err, repositories.ErrSenderNotAllowed) {
@@ -809,10 +809,13 @@ func (s *Service) sendSync(em *models.Email, userID uint, workspaceID *uint, req
 		return nil, errors.New(msg)
 	}
 
-	em.SMTPHostname = smtpServer.Host
-	_ = s.emailRepo.Update(em)
-
-	if err := s.sender.Send(smtpServer, req.From, req.To, req.Subject, req.HTML, req.Text, req.Attachments, req.Headers, em.ListUnsubscribeURL, em.ListUnsubscribeMailto, em.ListUnsubscribePost); err != nil {
+	smtpServer, err := SendWithFailover(s.smtpRepo, candidates, func(srv *models.SMTPServer) error {
+		return s.sender.Send(srv, req.From, req.To, req.Subject, req.HTML, req.Text, req.Attachments, req.Headers, em.ListUnsubscribeURL, em.ListUnsubscribeMailto, em.ListUnsubscribePost)
+	})
+	if smtpServer != nil {
+		em.SMTPHostname = smtpServer.Host
+	}
+	if err != nil {
 		em.Status = models.EmailStatusFailed
 		em.ErrorMessage = err.Error()
 		_ = s.emailRepo.Update(em)

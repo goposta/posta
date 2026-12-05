@@ -232,6 +232,7 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 			} else {
 				server.Status = models.SMTPStatusEnabled
 				server.ValidationError = ""
+				closeCircuit(server)
 			}
 		}
 	} else if connectionChanged {
@@ -242,6 +243,8 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 		server.ValidationError = ""
 		if testErr != nil {
 			server.ValidationError = email.DescribeSMTPError(testErr)
+		} else {
+			closeCircuit(server)
 		}
 	}
 
@@ -312,6 +315,7 @@ func (h *SMTPHandler) Test(c *okapi.Context, req *TestSMTPRequest) error {
 	}
 
 	_ = h.repo.SetStatus(server.ID, status, "")
+	_ = h.repo.RecordSuccess(server.ID)
 	return ok(c, okapi.M{
 		"success":      true,
 		"message":      "connection successful",
@@ -330,4 +334,9 @@ func statusAfterTest(current string, testErr error) string {
 	default:
 		return models.SMTPStatusEnabled
 	}
+}
+
+func closeCircuit(server *models.SMTPServer) {
+	server.ConsecutiveFailures = 0
+	server.CircuitOpenUntil = nil
 }

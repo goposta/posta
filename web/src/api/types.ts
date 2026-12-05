@@ -382,6 +382,10 @@ export interface SmtpServer {
   status: ServerStatus
   validation_error: string
   validated_at: string | null
+  consecutive_failures: number
+  last_failure_at: string | null
+  last_failure_error: string
+  circuit_open_until: string | null
   created_at: string
 }
 

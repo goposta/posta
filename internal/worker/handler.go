@@ -160,10 +160,10 @@ func (h *EmailSendHandler) ProcessTask(ctx context.Context, t *asynq.Task) error
 	var smtpServer *models.SMTPServer
 	var sharedServerID uint // non-zero when a shared server is used
 
-	userServer, err := h.smtpRepo.FindForSender(em.UserID, em.WorkspaceID, senderAddr)
+	candidates, err := h.smtpRepo.FindCandidatesForSender(em.UserID, em.WorkspaceID, senderAddr)
 	switch {
 	case err == nil:
-		smtpServer = userServer
+		smtpServer = &candidates[0]
 	case errors.Is(err, repositories.ErrSenderNotAllowed):
 		h.markFailed(em, fmt.Sprintf("no SMTP server allows sender %q", em.Sender))
 		return nil
@@ -271,7 +271,22 @@ func (h *EmailSendHandler) ProcessTask(ctx context.Context, t *asynq.Task) error
 		h.stamper.Sign(headers, em, recipients, em.Subject)
 	}
 
-	if err := h.sender.Send(smtpServer, em.Sender, recipients, em.Subject, em.HTMLBody, em.TextBody, attachments, headers, em.ListUnsubscribeURL, em.ListUnsubscribeMailto, em.ListUnsubscribePost); err != nil {
+	send := func(srv *models.SMTPServer) error {
+		return h.sender.Send(srv, em.Sender, recipients, em.Subject, em.HTMLBody, em.TextBody, attachments, headers, em.ListUnsubscribeURL, em.ListUnsubscribeMailto, em.ListUnsubscribePost)
+	}
+	var sendErr error
+	if len(candidates) > 0 {
+		var used *models.SMTPServer
+		used, sendErr = email.SendWithFailover(h.smtpRepo, candidates, send)
+		if used != nil && used.ID != smtpServer.ID {
+			smtpServer = used
+			em.SMTPHostname = used.Host
+		}
+	} else {
+		sendErr = send(smtpServer)
+	}
+
+	if err := sendErr; err != nil {
 		// Increment the shared server's failure counter regardless of outcome.
 		if sharedServerID != 0 && h.serverRepo != nil {
 			go h.serverRepo.IncrementFailedCount(sharedServerID)
@@ -285,7 +300,8 @@ func (h *EmailSendHandler) ProcessTask(ctx context.Context, t *asynq.Task) error
 		}
 
 		retried, _ := asynq.GetRetryCount(ctx)
-		if countsAttempt(payload.Resend, retried) {
+		// Nothing was attempted while every circuit is open, so the email keeps its retry budget.
+		if countsAttempt(payload.Resend, retried) && !errors.Is(err, email.ErrSMTPUnavailable) {
 			em.RetryCount++
 		}
 		em.ErrorMessage = err.Error()

@@ -94,6 +94,10 @@ async function save() {
   }
 }
 
+function isPaused(s: SmtpServer) {
+  return !!s.circuit_open_until && new Date(s.circuit_open_until) > new Date()
+}
+
 async function toggleStatus(server: SmtpServer) {
   const status = server.status === 'disabled' ? 'enabled' : 'disabled'
   try {
@@ -170,7 +174,8 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                   <span class="badge badge-neutral" v-else>None</span>
                 </td>
                 <td>
-                  <span v-if="server.status === 'enabled'" class="badge badge-success">Enabled</span>
+                  <span v-if="server.status === 'enabled' && isPaused(server)" class="badge badge-warning" :title="server.last_failure_error">Paused</span>
+                  <span v-else-if="server.status === 'enabled'" class="badge badge-success">Enabled</span>
                   <span v-else-if="server.status === 'invalid'" class="badge badge-danger">Invalid</span>
                   <span v-else class="badge badge-neutral">Disabled</span>
                 </td>
