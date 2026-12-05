@@ -196,6 +196,9 @@ func (h *EmailSendHandler) ProcessTask(ctx context.Context, t *asynq.Task) error
 	}
 
 	em.SMTPHostname = smtpServer.Host
+	if sharedServerID == 0 {
+		em.SMTPServerID = &smtpServer.ID
+	}
 	_ = h.emailRepo.Update(em)
 
 	if em.TextBody == "" && em.HTMLBody != "" {
@@ -281,6 +284,7 @@ func (h *EmailSendHandler) ProcessTask(ctx context.Context, t *asynq.Task) error
 		if used != nil && used.ID != smtpServer.ID {
 			smtpServer = used
 			em.SMTPHostname = used.Host
+			em.SMTPServerID = &used.ID
 		}
 	} else {
 		sendErr = send(smtpServer)

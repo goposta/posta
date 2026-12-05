@@ -141,8 +141,13 @@ func (r *EmailRepository) FindByScopeFiltered(scope ResourceScope, f EmailFilter
 			q = q.Where(cond, args...)
 		}
 		if len(f.Servers) > 0 {
-			cond, args := likeAny("LOWER(smtp_hostname)", f.Servers)
-			q = q.Where(cond, args...)
+			hostCond, hostArgs := likeAny("LOWER(smtp_hostname)", f.Servers)
+			nameCond, nameArgs := likeAny("LOWER(s.name)", f.Servers)
+			q = q.Where("(("+hostCond+") OR EXISTS (SELECT 1 FROM smtp_servers s WHERE s.id = emails.smtp_server_id AND ("+nameCond+")))",
+				append(hostArgs, nameArgs...)...)
+		}
+		if len(f.ServerIDs) > 0 {
+			q = q.Where("smtp_server_id IN ?", f.ServerIDs)
 		}
 		if len(f.APIKeys) > 0 {
 			cond, args := likeAny("LOWER(k.name)", f.APIKeys)

@@ -64,6 +64,8 @@ type Email struct {
 	Provider              string         `json:"provider,omitempty" gorm:"index;size:32"`
 
 	SMTPHostname string `json:"smtp_hostname,omitempty"`
+	// SMTPServerID has no foreign key so the email log outlives a deleted server; shared operator servers leave it nil.
+	SMTPServerID *uint `json:"smtp_server_id,omitempty" gorm:"index"`
 
 	User   User   `json:"-" gorm:"foreignKey:UserID"`
 	APIKey APIKey `json:"-" gorm:"foreignKey:APIKeyID;constraint:OnDelete:SET NULL"`

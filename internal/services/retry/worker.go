@@ -222,6 +222,7 @@ func (w *Worker) retryEmail(em *models.Email) {
 	em.RetryCount++
 	if used != nil {
 		em.SMTPHostname = used.Host
+		em.SMTPServerID = &used.ID
 	}
 	if err != nil {
 		em.ErrorMessage = err.Error()

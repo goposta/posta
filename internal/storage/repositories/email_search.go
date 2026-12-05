@@ -20,6 +20,7 @@
 package repositories
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +32,7 @@ const (
 	opTemplate = "template"
 	opProvider = "provider"
 	opServer   = "server"
+	opServerID = "server_id"
 	opKey      = "key"
 	opStatus   = "status"
 	opHas      = "has"
@@ -51,6 +53,7 @@ type EmailFilter struct {
 	Template      string
 	Providers     []string
 	Servers       []string
+	ServerIDs     []uint
 	APIKeys       []string
 	Statuses      []string
 	HasAttachment bool
@@ -89,6 +92,12 @@ func ParseSearchQuery(q string) EmailFilter {
 			f.Providers = splitList(val)
 		case opServer:
 			f.Servers = splitList(val)
+		case opServerID:
+			for _, s := range splitList(val) {
+				if id, err := strconv.ParseUint(s, 10, 64); err == nil && id > 0 {
+					f.ServerIDs = append(f.ServerIDs, uint(id))
+				}
+			}
 		case opKey:
 			f.APIKeys = splitList(val)
 		case opStatus:
