@@ -312,6 +312,8 @@ func InitRoutes(app *okapi.Okapi, db *gorm.DB, redisClient *redis.Client, cfg *c
 	r.h.admin.SetWorkspaceRepo(workspaceRepo, planRepo)
 	r.h.workspace.SetSeeder(userSeeder)
 	r.h.workspace.SetPlanService(planService)
+	r.h.workspace.SetBlobStore(blobStore)
+	r.h.admin.SetBlobStore(blobStore)
 	r.h.workspace.SetAuditLogger(auditLogger)
 	r.h.apiKey.SetQuota(planService, db)
 	r.h.domain.SetQuota(planService, db)

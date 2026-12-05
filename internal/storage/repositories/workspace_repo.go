@@ -43,16 +43,18 @@ func (r *WorkspaceRepository) Update(ws *models.Workspace) error {
 	return r.db.Save(ws).Error
 }
 
-func (r *WorkspaceRepository) Delete(id uint) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("workspace_id = ?", id).Delete(&models.WorkspaceInvitation{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("workspace_id = ?", id).Delete(&models.WorkspaceMember{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&models.Workspace{}, id).Error
+// Delete erases the workspace and all its data, returning the blob keys the caller deletes once it has committed.
+func (r *WorkspaceRepository) Delete(id uint) ([]string, error) {
+	var keys []string
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		keys, err = PurgeWorkspace(tx, id)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func (r *WorkspaceRepository) FindByID(id uint) (*models.Workspace, error) {

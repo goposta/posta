@@ -169,8 +169,22 @@ func (r *UserRepository) Delete(id uint) error {
 	return r.db.Delete(&models.User{}, id).Error
 }
 
-func (r *UserRepository) DeleteAllUserData(userID uint) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+// DeleteAllUserData erases the user, every workspace they own and their rows elsewhere, returning blob keys to delete after commit.
+func (r *UserRepository) DeleteAllUserData(userID uint) ([]string, error) {
+	var blobKeys []string
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var ownedWSIDs []uint
+		if err := tx.Raw("SELECT id FROM workspaces WHERE owner_id = ?", userID).Scan(&ownedWSIDs).Error; err != nil {
+			return err
+		}
+		for _, wsID := range ownedWSIDs {
+			keys, err := PurgeWorkspace(tx, wsID)
+			if err != nil {
+				return err
+			}
+			blobKeys = append(blobKeys, keys...)
+		}
+
 		if err := tx.Exec("DELETE FROM tracking_events WHERE campaign_message_id IN (SELECT id FROM campaign_messages WHERE campaign_id IN (SELECT id FROM campaigns WHERE user_id = ?))", userID).Error; err != nil {
 			return err
 		}
@@ -252,24 +266,12 @@ func (r *UserRepository) DeleteAllUserData(userID uint) error {
 			return err
 		}
 
-		var ownedWSIDs []uint
-		if err := tx.Raw("SELECT id FROM workspaces WHERE owner_id = ?", userID).Scan(&ownedWSIDs).Error; err != nil {
-			return err
-		}
-		if len(ownedWSIDs) > 0 {
-			if err := tx.Exec("DELETE FROM workspace_invitations WHERE workspace_id IN ?", ownedWSIDs).Error; err != nil {
-				return err
-			}
-			if err := tx.Exec("DELETE FROM workspace_members WHERE workspace_id IN ?", ownedWSIDs).Error; err != nil {
-				return err
-			}
-			if err := tx.Exec("DELETE FROM workspaces WHERE owner_id = ?", userID).Error; err != nil {
-				return err
-			}
-		}
-
 		return tx.Delete(&models.User{}, userID).Error
 	})
+	if err != nil {
+		return nil, err
+	}
+	return blobKeys, nil
 }
 
 func (r *UserRepository) FindScheduledForDeletion() ([]models.User, error) {

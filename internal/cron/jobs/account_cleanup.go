@@ -22,6 +22,7 @@ package jobs
 import (
 	"context"
 
+	"github.com/goposta/posta/internal/storage/blob"
 	"github.com/goposta/posta/internal/storage/repositories"
 	"github.com/hibiken/asynq"
 	"github.com/jkaninda/logger"
@@ -29,8 +30,11 @@ import (
 
 // AccountCleanupJob permanently deletes user accounts whose scheduled deletion date has passed.
 type AccountCleanupJob struct {
-	userRepo *repositories.UserRepository
+	userRepo  *repositories.UserRepository
+	blobStore blob.Store
 }
+
+func (j *AccountCleanupJob) SetBlobStore(bs blob.Store) { j.blobStore = bs }
 
 func NewAccountCleanupJob(userRepo *repositories.UserRepository) *AccountCleanupJob {
 	return &AccountCleanupJob{userRepo: userRepo}
@@ -39,7 +43,7 @@ func NewAccountCleanupJob(userRepo *repositories.UserRepository) *AccountCleanup
 func (j *AccountCleanupJob) Name() string     { return "account-cleanup" }
 func (j *AccountCleanupJob) Schedule() string { return "0 2 * * *" }
 
-func (j *AccountCleanupJob) Run(_ context.Context, _ *asynq.Client) error {
+func (j *AccountCleanupJob) Run(ctx context.Context, _ *asynq.Client) error {
 	users, err := j.userRepo.FindScheduledForDeletion()
 	if err != nil {
 		logger.Error("account cleanup: failed to find users scheduled for deletion", "error", err)
@@ -52,10 +56,12 @@ func (j *AccountCleanupJob) Run(_ context.Context, _ *asynq.Client) error {
 
 	deleted := 0
 	for _, user := range users {
-		if err := j.userRepo.DeleteAllUserData(user.ID); err != nil {
+		blobKeys, err := j.userRepo.DeleteAllUserData(user.ID)
+		if err != nil {
 			logger.Error("account cleanup: failed to delete user", "user_id", user.ID, "email", user.Email, "error", err)
 			continue
 		}
+		blob.DeleteKeys(ctx, j.blobStore, blobKeys)
 		logger.Info("account cleanup: permanently deleted user", "user_id", user.ID, "email", user.Email)
 		deleted++
 	}

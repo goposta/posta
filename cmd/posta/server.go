@@ -636,7 +636,11 @@ func initCronManager(
 		}()
 	}
 	manager.Register(jobs.NewDailyReportJob(repositories.NewWorkspaceRepository(db)))
-	manager.Register(jobs.NewAccountCleanupJob(repositories.NewUserRepository(db)))
+	accountCleanup := jobs.NewAccountCleanupJob(repositories.NewUserRepository(db))
+	if blobStore != nil {
+		accountCleanup.SetBlobStore(blobStore)
+	}
+	manager.Register(accountCleanup)
 	manager.Register(jobs.NewAPIKeyExpiryJob(db, notifier))
 	manager.Register(jobs.NewBounceAlertJob(
 		db, notifier,
