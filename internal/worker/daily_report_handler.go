@@ -64,7 +64,7 @@ func (h *DailyReportHandler) ProcessTask(_ context.Context, t *asynq.Task) error
 	from := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, time.UTC)
 	to := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 23, 59, 59, 0, time.UTC)
 
-	breakdown, err := h.analyticsRepo.WorkspaceStatusBreakdown(workspaceID, from, to)
+	breakdown, err := h.analyticsRepo.WorkspaceStatusBreakdown(workspaceID, from, to, repositories.AnalyticsFilter{})
 	if err != nil {
 		logger.Error("daily report: failed to get stats", "workspace_id", workspaceID, "error", err)
 		return err

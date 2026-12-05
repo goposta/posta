@@ -1,5 +1,5 @@
 import api from './client'
-import type { ApiResponse, PaginatedResponse, Email } from './types'
+import type { ApiResponse, PaginatedResponse, Email, EmailStatusCount } from './types'
 
 export interface RetryResponse {
   id: string
@@ -22,6 +22,11 @@ export const emailsApi = {
   list(page = 0, size = 20, q = '', sort = '') {
     return api.get<PaginatedResponse<Email>>('/workspaces/current/emails', {
       params: { page, size, q: q || undefined, sort: sort || undefined },
+    })
+  },
+  statusCounts(q = '') {
+    return api.get<ApiResponse<EmailStatusCount[]>>('/workspaces/current/emails/status-counts', {
+      params: { q: q || undefined },
     })
   },
   get(uuid: string) {

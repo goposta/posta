@@ -245,9 +245,9 @@ func (r *AnalyticsRepository) AdminLatencyPercentiles(from, to time.Time) (*Late
 	return &result, err
 }
 
-func (r *AnalyticsRepository) WorkspaceDailyCounts(workspaceID uint, from, to time.Time, status string) ([]DailyCount, error) {
+func (r *AnalyticsRepository) WorkspaceDailyCounts(workspaceID uint, from, to time.Time, status string, f AnalyticsFilter) ([]DailyCount, error) {
 	var results []DailyCount
-	query := r.db.Table("emails").
+	query := f.onEmails(r.db.Table("emails")).
 		Select("TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') as date, COUNT(*) as count").
 		Where("workspace_id = ? AND created_at >= ? AND created_at <= ?", workspaceID, from, to)
 	if status != "" {
@@ -257,9 +257,9 @@ func (r *AnalyticsRepository) WorkspaceDailyCounts(workspaceID uint, from, to ti
 	return results, err
 }
 
-func (r *AnalyticsRepository) WorkspaceStatusBreakdown(workspaceID uint, from, to time.Time) ([]StatusBreakdown, error) {
+func (r *AnalyticsRepository) WorkspaceStatusBreakdown(workspaceID uint, from, to time.Time, f AnalyticsFilter) ([]StatusBreakdown, error) {
 	var results []StatusBreakdown
-	err := r.db.Table("emails").
+	err := f.onEmails(r.db.Table("emails")).
 		Select("status, COUNT(*) as count").
 		Where("workspace_id = ? AND created_at >= ? AND created_at <= ?", workspaceID, from, to).
 		Group("status").
@@ -267,9 +267,9 @@ func (r *AnalyticsRepository) WorkspaceStatusBreakdown(workspaceID uint, from, t
 	return results, err
 }
 
-func (r *AnalyticsRepository) WorkspaceDeliveryRateTrends(workspaceID uint, from, to time.Time) ([]DeliveryRatePoint, error) {
+func (r *AnalyticsRepository) WorkspaceDeliveryRateTrends(workspaceID uint, from, to time.Time, f AnalyticsFilter) ([]DeliveryRatePoint, error) {
 	var rows []deliveryRow
-	err := r.db.Table("emails").
+	err := f.onEmails(r.db.Table("emails")).
 		Select("TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') as date, status, COUNT(*) as count").
 		Where("workspace_id = ? AND created_at >= ? AND created_at <= ? AND status IN ?", workspaceID, from, to, []string{string(models.EmailStatusSent), string(models.EmailStatusFailed)}).
 		Group("date, status").Order("date ASC").
@@ -280,11 +280,11 @@ func (r *AnalyticsRepository) WorkspaceDeliveryRateTrends(workspaceID uint, from
 	return buildDeliveryRatePoints(rows, from, to), nil
 }
 
-func (r *AnalyticsRepository) WorkspaceBounceRateTrends(workspaceID uint, from, to time.Time) ([]BounceRatePoint, error) {
+func (r *AnalyticsRepository) WorkspaceBounceRateTrends(workspaceID uint, from, to time.Time, f AnalyticsFilter) ([]BounceRatePoint, error) {
 	var rows []bounceRow
-	err := r.db.Table("bounces").
-		Select("TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') as date, type, COUNT(*) as count").
-		Where("workspace_id = ? AND created_at >= ? AND created_at <= ?", workspaceID, from, to).
+	err := r.onBounces(r.db.Table("bounces"), f).
+		Select("TO_CHAR(bounces.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') as date, type, COUNT(*) as count").
+		Where("bounces.workspace_id = ? AND bounces.created_at >= ? AND bounces.created_at <= ?", workspaceID, from, to).
 		Group("date, type").Order("date ASC").
 		Find(&rows).Error
 	if err != nil {
@@ -293,9 +293,9 @@ func (r *AnalyticsRepository) WorkspaceBounceRateTrends(workspaceID uint, from, 
 	return buildBounceRatePoints(rows, from, to), nil
 }
 
-func (r *AnalyticsRepository) WorkspaceLatencyPercentiles(workspaceID uint, from, to time.Time) (*LatencyPercentiles, error) {
+func (r *AnalyticsRepository) WorkspaceLatencyPercentiles(workspaceID uint, from, to time.Time, f AnalyticsFilter) (*LatencyPercentiles, error) {
 	var result LatencyPercentiles
-	err := r.db.Table("emails").
+	err := f.onEmails(r.db.Table("emails")).
 		Select(`
 			COALESCE(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (sent_at - created_at))), 0) as p50,
 			COALESCE(PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (sent_at - created_at))), 0) as p75,
@@ -325,9 +325,9 @@ type providerRow struct {
 }
 
 // The provider column is set at send time by email.ClassifyRecipients, so this is a single indexed aggregate.
-func (r *AnalyticsRepository) queryProviderRows(where string, args []any) ([]providerRow, error) {
+func (r *AnalyticsRepository) queryProviderRows(f AnalyticsFilter, where string, args []any) ([]providerRow, error) {
 	var rows []providerRow
-	err := r.db.Table("emails").
+	err := f.onEmails(r.db.Table("emails")).
 		Select("COALESCE(NULLIF(provider, ''), 'Other') as provider, status, COUNT(*) as count").
 		Where(where, args...).
 		Group("provider, status").
@@ -335,8 +335,8 @@ func (r *AnalyticsRepository) queryProviderRows(where string, args []any) ([]pro
 	return rows, err
 }
 
-func (r *AnalyticsRepository) WorkspaceProviderBreakdown(workspaceID uint, from, to time.Time) ([]ProviderBreakdownPoint, error) {
-	rows, err := r.queryProviderRows(
+func (r *AnalyticsRepository) WorkspaceProviderBreakdown(workspaceID uint, from, to time.Time, f AnalyticsFilter) ([]ProviderBreakdownPoint, error) {
+	rows, err := r.queryProviderRows(f,
 		"workspace_id = ? AND created_at >= ? AND created_at <= ?",
 		[]any{workspaceID, from, to},
 	)
@@ -347,7 +347,7 @@ func (r *AnalyticsRepository) WorkspaceProviderBreakdown(workspaceID uint, from,
 }
 
 func (r *AnalyticsRepository) AdminProviderBreakdown(from, to time.Time) ([]ProviderBreakdownPoint, error) {
-	rows, err := r.queryProviderRows(
+	rows, err := r.queryProviderRows(AnalyticsFilter{},
 		"created_at >= ? AND created_at <= ?",
 		[]any{from, to},
 	)

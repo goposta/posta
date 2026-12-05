@@ -1,14 +1,27 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { dashboardApi } from "../../api/dashboard";
 import { emailsApi } from "../../api/emails";
+import { analyticsApi } from "../../api/analytics";
+import { smtpApi, smtpServerLabel } from "../../api/smtp";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useNotificationStore } from "../../stores/notification";
 import { apiMessage } from "../../composables/apiError";
-import type { DashboardStats, Email } from "../../api/types";
+import type {
+  DashboardAnalyticsResponse,
+  DashboardStats,
+  DailyVolume,
+  Email,
+  FailureReason,
+  SmtpServer,
+  SmtpServerStats,
+} from "../../api/types";
+import { isoDay, precedingWindow, windowTotals, type WindowTotals } from "../analytics/chart";
+import FailureReasons from "./FailureReasons.vue";
+import SmtpHealth from "./SmtpHealth.vue";
 import GettingStarted from "./GettingStarted.vue";
 import HealthAlerts from "./HealthAlerts.vue";
 import OverviewStats from "./OverviewStats.vue";
@@ -18,9 +31,13 @@ import ResourceCards from "./ResourceCards.vue";
 import VolumeChart from "./VolumeChart.vue";
 
 const CHECKLIST_KEY = "posta_dashboard_checklist_dismissed";
+const RANGE_KEY = "posta_dashboard_range";
+const RANGES = [7, 30, 90] as const;
+type RangeDays = (typeof RANGES)[number];
 const REFRESH_MS = 60_000;
 const RECENT_EMAIL_COUNT = 15;
 
+const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const ws = useWorkspaceStore();
@@ -34,6 +51,74 @@ const recentEmails = ref<Email[]>([]);
 const updatedAt = ref<Date | null>(null);
 const now = ref(Date.now());
 const checklistDismissed = ref(localStorage.getItem(CHECKLIST_KEY) === "true");
+
+function initialRange(): RangeDays {
+  const fromUrl = Number(route.query.days);
+  const saved = Number(localStorage.getItem(RANGE_KEY));
+  return (RANGES.find((r) => r === fromUrl) ?? RANGES.find((r) => r === saved) ?? 30) as RangeDays;
+}
+
+const rangeDays = ref<RangeDays>(initialRange());
+const period = computed(() => {
+  const end = new Date();
+  const start = new Date();
+  start.setDate(start.getDate() - (rangeDays.value - 1));
+  return { from: isoDay(start), to: isoDay(end) };
+});
+
+const analytics = ref<DashboardAnalyticsResponse | null>(null);
+const previous = ref<WindowTotals | null>(null);
+const failures = ref<FailureReason[]>([]);
+const servers = ref<SmtpServer[]>([]);
+const serverStats = ref(new Map<number, SmtpServerStats>());
+
+const current = computed<WindowTotals>(() =>
+  analytics.value ? windowTotals(analytics.value) : { sent: 0, failed: 0, bounces: 0, latency: 0 },
+);
+const volume = computed<DailyVolume[]>(() =>
+  (analytics.value?.delivery_rate_trends ?? []).map((p) => ({ date: p.date, sent: p.sent, failed: p.failed })),
+);
+
+const troubledServers = computed(() =>
+  servers.value
+    .filter((s) => s.status === "invalid" || (s.status === "enabled" && !!s.circuit_open_until && new Date(s.circuit_open_until).getTime() > now.value))
+    .map((s) => ({
+      id: s.id,
+      label: smtpServerLabel(s),
+      invalid: s.status === "invalid",
+      until: s.circuit_open_until
+        ? new Date(s.circuit_open_until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+        : "",
+      faults: s.consecutive_failures,
+      error: s.status === "invalid" ? s.validation_error : s.last_failure_error,
+    })),
+);
+
+function setRange(days: RangeDays) {
+  if (days === rangeDays.value) return;
+  rangeDays.value = days;
+  localStorage.setItem(RANGE_KEY, String(days));
+  router.replace({ query: { ...route.query, days: String(days) } });
+  void loadRange();
+}
+
+// Range figures load apart from the counters, so a slow analytics query never blanks the page.
+async function loadRange() {
+  const { from, to } = period.value;
+  const prior = precedingWindow(from, to);
+  const [cur, prev, fail, list, st] = await Promise.allSettled([
+    analyticsApi.dashboardAnalytics(from, to),
+    analyticsApi.dashboardAnalytics(prior.from, prior.to),
+    analyticsApi.failures(from, to, 5),
+    smtpApi.list(0, 100),
+    smtpApi.statsRange(from, to),
+  ]);
+  analytics.value = cur.status === "fulfilled" ? cur.value.data.data : null;
+  previous.value = prev.status === "fulfilled" ? windowTotals(prev.value.data.data) : null;
+  failures.value = fail.status === "fulfilled" ? fail.value.data.data.reasons : [];
+  servers.value = list.status === "fulfilled" ? list.value.data.data : [];
+  serverStats.value = st.status === "fulfilled" ? new Map(st.value.data.data.map((t) => [t.smtp_server_id, t])) : new Map();
+}
 
 let refreshTimer: number | undefined;
 let clockTimer: number | undefined;
@@ -51,6 +136,9 @@ const health = computed(() => {
   if (s.total_emails === 0) return { tone: "neutral", text: "Nothing sent yet" };
   if (s.failure_rate >= 10 || s.bounce_rate >= 5) {
     return { tone: "danger", text: "Delivery needs attention" };
+  }
+  if (troubledServers.value.length > 0) {
+    return { tone: "warning", text: "An SMTP server needs attention" };
   }
   if (s.unverified_domains > 0 || s.expiring_api_keys > 0) {
     return { tone: "warning", text: "Configuration needs attention" };
@@ -77,6 +165,7 @@ async function load(showSpinner: boolean) {
     const [statsRes, emailsRes] = await Promise.all([
       dashboardApi.getStats(),
       emailsApi.list(0, RECENT_EMAIL_COUNT),
+      loadRange(),
     ]);
     stats.value = statsRes.data.data;
     recentEmails.value = emailsRes.data.data;
@@ -123,6 +212,18 @@ watch(currentWorkspaceId, () => load(true));
         </p>
       </div>
       <div class="header-actions">
+        <div class="range" role="group" aria-label="Period">
+          <button
+            v-for="d in RANGES"
+            :key="d"
+            class="range__btn"
+            :class="{ 'range__btn--active': rangeDays === d }"
+            :aria-pressed="rangeDays === d"
+            @click="setRange(d)"
+          >
+            {{ d }} days
+          </button>
+        </div>
         <span v-if="updatedAt" class="updated" :title="updatedAt.toLocaleString()">
           Updated {{ updatedLabel }}
         </span>
@@ -142,16 +243,38 @@ watch(currentWorkspaceId, () => load(true));
     </div>
 
     <template v-else-if="stats">
+      <div v-for="t in troubledServers" :key="t.id" class="smtp-alert" role="status">
+        <span class="smtp-alert__text">
+          <strong>{{ t.label }}</strong>
+          <template v-if="t.invalid"> fails its connection test and is not used for sending.</template>
+          <template v-else> is paused after {{ t.faults }} faults in a row, until {{ t.until }}. Mail goes through the other servers meanwhile.</template>
+          <span v-if="t.error" class="smtp-alert__error">{{ t.error }}</span>
+        </span>
+        <router-link :to="`/smtp-servers/${t.id}`" class="btn btn-secondary btn-sm">Open server</router-link>
+      </div>
+
       <HealthAlerts :stats="stats" />
 
       <GettingStarted v-if="showChecklist" :stats="stats" @dismiss="dismissChecklist" />
 
       <QuickActions :features="stats.features" />
 
-      <OverviewStats :stats="stats" />
+      <OverviewStats
+        :stats="stats"
+        :trends="analytics?.delivery_rate_trends ?? []"
+        :bounces="analytics?.bounce_rate_trends ?? []"
+        :current="current"
+        :previous="previous"
+        :from="period.from"
+      />
 
       <div class="dash-section">
-        <VolumeChart :volume="stats.daily_volume" />
+        <VolumeChart :volume="volume" :range-label="`Last ${rangeDays} days`" />
+      </div>
+
+      <div class="dash-pair">
+        <FailureReasons :reasons="failures" :from="period.from" :failed="current.failed" />
+        <SmtpHealth :servers="servers" :stats="serverStats" :now="now" />
       </div>
 
       <div class="dash-columns">
@@ -228,6 +351,72 @@ watch(currentWorkspaceId, () => load(true));
 
 .dash-section {
   margin-top: 20px;
+}
+
+.dash-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 20px;
+  margin-top: 20px;
+  align-items: start;
+}
+
+.range {
+  display: inline-flex;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.range__btn {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 12px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  border: 0;
+  border-left: 1px solid var(--border-primary);
+  cursor: pointer;
+}
+
+.range__btn:first-child {
+  border-left: 0;
+}
+
+.range__btn--active {
+  background: var(--primary-600);
+  color: var(--text-on-primary);
+}
+
+.smtp-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--warning-500);
+  border-radius: var(--radius-md);
+  background: var(--warning-50);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.smtp-alert__text {
+  flex: 1;
+  min-width: 240px;
+}
+
+.smtp-alert__text strong {
+  color: var(--text-primary);
+}
+
+.smtp-alert__error {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--warning-text);
+  overflow-wrap: anywhere;
 }
 
 .dash-columns {

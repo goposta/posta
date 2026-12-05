@@ -2,16 +2,20 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
-import { analyticsApi } from "../../api/analytics";
+import { analyticsApi, emptyAnalyticsFilter, isFilterEmpty, type AnalyticsFilter } from "../../api/analytics";
+import { smtpApi, smtpServerLabel } from "../../api/smtp";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useNotificationStore } from "../../stores/notification";
 import { apiMessage } from "../../composables/apiError";
 import type {
+  BreakdownRow,
   DashboardAnalyticsResponse,
+  SmtpServer,
+  SmtpServerStats,
   ProviderBreakdownPoint,
   StatusBreakdown,
 } from "../../api/types";
-import { delta, isoDay, precedingWindow } from "./chart";
+import { delta, isoDay, precedingWindow, windowTotals } from "./chart";
 import AnalyticsHeader from "./AnalyticsHeader.vue";
 import KpiTiles, { type Kpi } from "./KpiTiles.vue";
 import DeliveryTrend from "./DeliveryTrend.vue";
@@ -19,6 +23,8 @@ import StatusMix from "./StatusMix.vue";
 import ProviderTable from "./ProviderTable.vue";
 import BounceTrend from "./BounceTrend.vue";
 import LatencyPanel from "./LatencyPanel.vue";
+import BreakdownTable, { type BreakdownColumn, type BreakdownTableRow } from "./BreakdownTable.vue";
+import FilterChip, { type FilterOption } from "./FilterChip.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -38,6 +44,24 @@ const dash = ref<DashboardAnalyticsResponse | null>(null);
 const statusRows = ref<StatusBreakdown[]>([]);
 const providers = ref<ProviderBreakdownPoint[]>([]);
 const previous = ref<{ sent: number; failed: number; bounces: number; latency: number } | null>(null);
+const byTemplate = ref<BreakdownRow[]>([]);
+const byDomain = ref<BreakdownRow[]>([]);
+const smtpServers = ref<SmtpServer[]>([]);
+const smtpStats = ref<SmtpServerStats[]>([]);
+
+const FILTER_KEYS = ["server", "template", "sender", "source"] as const;
+const SOURCE_OPTIONS: FilterOption[] = [
+  { value: "api", label: "API" },
+  { value: "campaign", label: "Campaigns" },
+  { value: "other", label: "Other" },
+];
+const filter = ref<AnalyticsFilter>(emptyAnalyticsFilter());
+const filtered = computed(() => !isFilterEmpty(filter.value));
+const templateOptions = ref<FilterOption[]>([]);
+const senderOptions = ref<FilterOption[]>([]);
+const serverOptions = computed<FilterOption[]>(() =>
+  smtpServers.value.map((s) => ({ value: String(s.id), label: smtpServerLabel(s) })),
+);
 
 const updatedAt = ref<Date | null>(null);
 const nowTs = ref(Date.now());
@@ -146,15 +170,17 @@ const hasData = computed(
   () => (dash.value?.delivery_rate_trends.length ?? 0) > 0 || statusRows.value.length > 0
 );
 
-async function load(showSpinner: boolean) {
+async function load(showSpinner: boolean, withOptions = true) {
   if (showSpinner) loading.value = true;
   else refreshing.value = true;
+  if (withOptions) void loadOptions();
   try {
     const prior = priorRange.value;
+    const f = filter.value;
     const [dashRes, statusRes, provRes] = await Promise.all([
-      analyticsApi.dashboardAnalytics(from.value, to.value),
-      analyticsApi.user(from.value, to.value),
-      analyticsApi.providerBreakdown(from.value, to.value),
+      analyticsApi.dashboardAnalytics(from.value, to.value, f),
+      analyticsApi.user(from.value, to.value, undefined, f),
+      analyticsApi.providerBreakdown(from.value, to.value, f),
     ]);
 
     dash.value = dashRes.data.data;
@@ -162,16 +188,12 @@ async function load(showSpinner: boolean) {
     providers.value = provRes.data.data.providers || [];
     updatedAt.value = new Date();
 
+    void loadBreakdowns();
+
     // Loaded separately so a slow or failing prior-window query never blocks the main numbers.
     try {
-      const priorRes = await analyticsApi.dashboardAnalytics(prior.from, prior.to);
-      const d = priorRes.data.data;
-      previous.value = {
-        sent: d.delivery_rate_trends.reduce((s, p) => s + p.sent, 0),
-        failed: d.delivery_rate_trends.reduce((s, p) => s + p.failed, 0),
-        bounces: d.bounce_rate_trends.reduce((s, p) => s + p.hard + p.soft + p.complaint, 0),
-        latency: d.latency_percentiles?.p90 ?? 0,
-      };
+      const priorRes = await analyticsApi.dashboardAnalytics(prior.from, prior.to, f);
+      previous.value = windowTotals(priorRes.data.data);
     } catch {
       previous.value = null;
     }
@@ -183,6 +205,119 @@ async function load(showSpinner: boolean) {
   }
 }
 
+async function loadBreakdowns() {
+  const [tpl, dom, st] = await Promise.allSettled([
+    analyticsApi.breakdown("template", from.value, to.value, filter.value),
+    analyticsApi.breakdown("domain", from.value, to.value, filter.value),
+    smtpApi.statsRange(from.value, to.value),
+  ]);
+  byTemplate.value = tpl.status === "fulfilled" ? tpl.value.data.data.rows : [];
+  byDomain.value = dom.status === "fulfilled" ? dom.value.data.data.rows : [];
+  smtpStats.value = st.status === "fulfilled" ? st.value.data.data : [];
+}
+
+// Unfiltered on purpose: choosing a template must not hide the other templates from its own menu.
+async function loadOptions() {
+  const [tpl, snd, list] = await Promise.allSettled([
+    analyticsApi.breakdown("template", from.value, to.value),
+    analyticsApi.breakdown("sender", from.value, to.value),
+    smtpApi.list(0, 100),
+  ]);
+  templateOptions.value =
+    tpl.status === "fulfilled" ? tpl.value.data.data.rows.filter((r) => r.key).map((r) => ({ value: r.key, label: r.key })) : [];
+  senderOptions.value =
+    snd.status === "fulfilled" ? snd.value.data.data.rows.filter((r) => r.key).map((r) => ({ value: r.key, label: r.key })) : [];
+  smtpServers.value = list.status === "fulfilled" ? list.value.data.data : [];
+}
+
+function setFilter(key: (typeof FILTER_KEYS)[number], values: string[]) {
+  filter.value = { ...filter.value, [key]: values };
+  syncUrl();
+  void load(false, false);
+}
+
+function clearFilter() {
+  filter.value = emptyAnalyticsFilter();
+  syncUrl();
+  void load(false, false);
+}
+
+const rateTone = (v: number | null) => (v === null ? "" : v < 90 ? "bad" : v < 95 ? "warn" : "good");
+const bounceTone = (v: number | null) => (v === null ? "" : v >= 5 ? "bad" : v >= 2 ? "warn" : "");
+
+const DELIVERY_COLUMNS: BreakdownColumn[] = [
+  { key: "total", label: "Emails", kind: "count" },
+  { key: "delivery", label: "Delivery", kind: "percent", tone: rateTone },
+  { key: "bounce", label: "Bounce", kind: "percent", tone: bounceTone },
+];
+
+const SERVER_COLUMNS: BreakdownColumn[] = [
+  { key: "sent", label: "Sent", kind: "count" },
+  { key: "rejected", label: "Rejected", kind: "count" },
+  { key: "faults", label: "Faults", kind: "count", tone: (v) => (v ? "warn" : "") },
+  { key: "success", label: "Success", kind: "percent", tone: rateTone },
+];
+
+function breakdownRows(rows: BreakdownRow[], label: (k: string) => string, query: (k: string) => string | null): BreakdownTableRow[] {
+  return rows.map((r) => {
+    const attempted = r.sent + r.failed > 0;
+    const q = query(r.key);
+    return {
+      id: r.key,
+      label: label(r.key),
+      to: q ? `/emails?q=${encodeURIComponent(`${q} after:${from.value}`)}` : undefined,
+      values: {
+        total: r.total,
+        delivery: attempted ? r.delivery_rate : null,
+        bounce: attempted ? r.bounce_rate : null,
+      },
+    };
+  });
+}
+
+const templateRows = computed(() =>
+  breakdownRows(
+    byTemplate.value,
+    (k) => k || "No template",
+    (k) => (k ? `template:${/\s/.test(k) ? `"${k}"` : k}` : null),
+  ),
+);
+
+const domainRows = computed(() =>
+  breakdownRows(
+    byDomain.value,
+    (k) => k || "Unknown",
+    (k) => (k ? `to:@${k}` : null),
+  ),
+);
+
+const serverHint = computed(() => {
+  const f = filter.value;
+  if (f.template.length || f.sender.length || f.source.length) {
+    return "From each server's own counters, so the template, sender and source filters do not apply here";
+  }
+  return "From each server's own counters; faults are attempts that failover moved past";
+});
+
+const serverRows = computed<BreakdownTableRow[]>(() => {
+  const names = new Map(smtpServers.value.map((s) => [s.id, smtpServerLabel(s)]));
+  const only = new Set(filter.value.server);
+  return smtpStats.value
+    .filter((t) => names.has(t.smtp_server_id) && (!only.size || only.has(String(t.smtp_server_id))))
+    .sort((a, b) => b.sent + b.rejected + b.faults - (a.sent + a.rejected + a.faults))
+    .map((t) => ({
+      id: String(t.smtp_server_id),
+      label: names.get(t.smtp_server_id)!,
+      to: `/smtp-servers/${t.smtp_server_id}`,
+      values: {
+        sent: t.sent,
+        rejected: t.rejected,
+        faults: t.faults,
+        success: t.sent + t.rejected + t.faults > 0 ? t.success_rate * 100 : null,
+      },
+    }));
+});
+
 function exportCsv() {
   const lines: string[] = [];
   const esc = (v: string | number) => {
@@ -191,6 +326,10 @@ function exportCsv() {
   };
 
   lines.push(`# Posta analytics ${from.value} to ${to.value}`);
+  if (filtered.value) {
+    const parts = FILTER_KEYS.filter((k) => filter.value[k].length).map((k) => `${k}=${filter.value[k].join("|")}`);
+    lines.push(`# Filter: ${parts.join("; ")}`);
+  }
   lines.push("");
   lines.push("section,key,delivered,failed,other,rate");
   for (const p of dash.value?.delivery_rate_trends ?? []) {
@@ -204,6 +343,12 @@ function exportCsv() {
   }
   for (const r of providers.value) {
     lines.push(["provider", r.provider, r.sent, r.failed, r.suppressed, r.delivery_rate.toFixed(2)].map(esc).join(","));
+  }
+  for (const r of byTemplate.value) {
+    lines.push(["template", r.key, r.sent, r.failed, r.suppressed, r.delivery_rate.toFixed(2)].map(esc).join(","));
+  }
+  for (const r of byDomain.value) {
+    lines.push(["domain", r.key, r.sent, r.failed, r.suppressed, r.delivery_rate.toFixed(2)].map(esc).join(","));
   }
 
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
@@ -223,7 +368,11 @@ function syncUrl() {
     query.from = from.value;
     query.to = to.value;
   }
-  if (query.range !== route.query.range || query.from !== route.query.from || query.to !== route.query.to) {
+  for (const k of FILTER_KEYS) {
+    if (filter.value[k].length) query[k] = filter.value[k].join(",");
+  }
+  const keys = ["range", "from", "to", ...FILTER_KEYS];
+  if (keys.some((k) => query[k] !== route.query[k])) {
     router.replace({ query });
   }
 }
@@ -239,6 +388,13 @@ function seedFromUrl() {
   } else if (r && PRESET_DAYS[r]) {
     applyPreset(r);
   }
+  const f = emptyAnalyticsFilter();
+  for (const k of FILTER_KEYS) {
+    const v = route.query[k];
+    if (typeof v === "string") f[k] = [...new Set(v.split(",").map((x) => x.trim()).filter(Boolean))];
+  }
+  f.source = f.source.filter((v) => SOURCE_OPTIONS.some((o) => o.value === v));
+  filter.value = f;
 }
 
 function onPreset(key: string) {
@@ -292,6 +448,39 @@ watch(currentWorkspaceId, () => load(true));
       @export="exportCsv"
     />
 
+    <div class="filters" role="group" aria-label="Filter analytics">
+      <span class="filters__title">Filter</span>
+      <FilterChip
+        label="Server"
+        plural="servers"
+        :options="serverOptions"
+        :model-value="filter.server"
+        @update:model-value="setFilter('server', $event)"
+      />
+      <FilterChip
+        label="Template"
+        plural="templates"
+        :options="templateOptions"
+        :model-value="filter.template"
+        @update:model-value="setFilter('template', $event)"
+      />
+      <FilterChip
+        label="Sender"
+        plural="senders"
+        :options="senderOptions"
+        :model-value="filter.sender"
+        @update:model-value="setFilter('sender', $event)"
+      />
+      <FilterChip
+        label="Source"
+        plural="sources"
+        :options="SOURCE_OPTIONS"
+        :model-value="filter.source"
+        @update:model-value="setFilter('source', $event)"
+      />
+      <button v-if="filtered" type="button" class="filters__clear" @click="clearFilter">Clear filters</button>
+    </div>
+
     <div v-if="loading" class="loading-page"><div class="spinner"></div></div>
 
     <template v-else>
@@ -299,22 +488,87 @@ watch(currentWorkspaceId, () => load(true));
 
       <div class="stack">
         <DeliveryTrend :points="dash?.delivery_rate_trends ?? []" />
-        <StatusMix :rows="statusRows" />
+        <div class="pair">
+          <BreakdownTable
+            title="By SMTP server"
+            :hint="serverHint"
+            :columns="SERVER_COLUMNS"
+            :rows="serverRows"
+            empty-text="This workspace has no SMTP server of its own."
+          />
+          <BreakdownTable
+            title="By template"
+            hint="One template bouncing more than the rest usually means a stale list behind it"
+            :columns="DELIVERY_COLUMNS"
+            :rows="templateRows"
+          />
+        </div>
+        <div class="pair">
+          <BreakdownTable
+            title="By recipient domain"
+            hint="First recipient's domain; a low rate points at one receiving server"
+            :columns="DELIVERY_COLUMNS"
+            :rows="domainRows"
+          />
+          <BounceTrend :points="dash?.bounce_rate_trends ?? []" />
+        </div>
         <ProviderTable :rows="providers" />
-        <BounceTrend :points="dash?.bounce_rate_trends ?? []" />
-        <LatencyPanel
-          v-if="dash?.latency_percentiles"
-          :latency="dash.latency_percentiles"
-        />
+        <div class="pair">
+          <StatusMix :rows="statusRows" />
+          <LatencyPanel
+            v-if="dash?.latency_percentiles"
+            :latency="dash.latency_percentiles"
+          />
+        </div>
       </div>
     </template>
   </div>
 </template>
 
 <style scoped>
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -8px 0 20px;
+}
+
+.filters__title {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.filters__clear {
+  border: 0;
+  background: none;
+  padding: 4px 6px;
+  color: var(--info-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 .stack {
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.pair > * {
+  min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

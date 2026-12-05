@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { DailyVolume } from "../../api/types";
+import { axisLabels, shortDate } from "../analytics/chart";
 
-const props = defineProps<{ volume: DailyVolume[] }>();
+const props = defineProps<{ volume: DailyVolume[]; rangeLabel?: string }>();
 
 const hovered = ref<number | null>(null);
 
@@ -42,6 +43,7 @@ function heightPct(value: number) {
 }
 
 function dayLabel(dateStr: string) {
+  if (props.volume.length > 14) return shortDate(dateStr);
   return new Date(dateStr + "T00:00:00").toLocaleDateString(undefined, {
     weekday: "short",
   });
@@ -54,9 +56,7 @@ function fullDate(dateStr: string) {
   });
 }
 
-function showAxisLabel(idx: number) {
-  return idx === 0 || idx === props.volume.length - 1 || idx % 3 === 0;
-}
+const showAxisLabel = computed(() => axisLabels(props.volume.length, props.volume.length > 14 ? 6 : 8));
 
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
@@ -70,7 +70,7 @@ function formatNumber(n: number): string {
     <div class="card-header">
       <h2>Send volume</h2>
       <div class="vc-summary">
-        <span>Last {{ volume.length }} days</span>
+        <span>{{ rangeLabel ?? `Last ${volume.length} days` }}</span>
         <span class="vc-dot">·</span>
         <strong>{{ formatNumber(totals.total) }}</strong>
         <span v-if="busiest && totals.total > 0" class="vc-peak">
@@ -117,7 +117,10 @@ function formatNumber(n: number): string {
                 <span><i class="vc-key vc-key-failed"></i>{{ day.failed.toLocaleString() }} failed</span>
               </div>
 
-              <div class="vc-label">{{ showAxisLabel(idx) ? dayLabel(day.date) : "" }}</div>
+              <div
+                class="vc-label"
+                :class="{ 'vc-label--first': idx === 0, 'vc-label--last': idx === volume.length - 1 }"
+              >{{ showAxisLabel(idx) ? dayLabel(day.date) : "" }}</div>
             </div>
           </div>
         </div>
@@ -234,7 +237,16 @@ function formatNumber(n: number): string {
   font-size: 10px;
   color: var(--text-tertiary);
   white-space: nowrap;
-  overflow: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+.vc-label--first {
+  justify-content: flex-start;
+}
+
+.vc-label--last {
+  justify-content: flex-end;
 }
 
 .vc-tip {

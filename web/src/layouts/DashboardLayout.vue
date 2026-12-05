@@ -14,6 +14,7 @@ import { licenseApi } from '../api/license'
 import { useChatStore } from '../stores/chat'
 import { alertsOn, setAlerts } from '../composables/chatAlerts'
 import { unifiedInboxApi } from '../api/unifiedInbox'
+import { smtpApi } from '../api/smtp'
 
 const router = useRouter()
 const route = useRoute()
@@ -26,6 +27,30 @@ watch(() => wsStore.currentWorkspaceId, (id) => {
   if (id) chat.start()
   else chat.stop()
 }, { immediate: true })
+// Counts the workspace's SMTP servers that are paused or fail their test, for a dot in the sidebar.
+const smtpTrouble = ref(0)
+let smtpCheckedAt = 0
+const SMTP_CHECK_MS = 60_000
+async function checkSmtp(force = false) {
+  if (!wsStore.currentWorkspaceId) {
+    smtpTrouble.value = 0
+    return
+  }
+  if (!force && Date.now() - smtpCheckedAt < SMTP_CHECK_MS) return
+  smtpCheckedAt = Date.now()
+  try {
+    const res = await smtpApi.list(0, 100)
+    const now = Date.now()
+    smtpTrouble.value = res.data.data.filter(
+      (s) => s.status === 'invalid' || (s.status === 'enabled' && !!s.circuit_open_until && new Date(s.circuit_open_until).getTime() > now),
+    ).length
+  } catch {
+    smtpTrouble.value = 0
+  }
+}
+watch(() => wsStore.currentWorkspaceId, () => void checkSmtp(true), { immediate: true })
+watch(() => route.path, () => void checkSmtp())
+
 // The unified inbox exists only when forms, inbound or chat is enabled.
 const inboxAvailable = ref(false)
 watch(() => wsStore.currentWorkspaceId, async (id) => {
@@ -186,6 +211,8 @@ interface NavItem {
   requiresInbox?: boolean
   /** Show the count of chats awaiting a reply. */
   chatBadge?: boolean
+  /** Show a dot when an SMTP server of the workspace is paused or failing its test. */
+  smtpAlert?: boolean
 }
 
 interface NavSection {
@@ -240,18 +267,16 @@ const workspaceNavSections: NavSection[] = [
           { name: 'Spam Filters', path: '/message-filters', icon: 'shield' },
         ],
       },
-      {
-        name: 'Chat',
-        path: '/chat',
-        icon: 'message-square',
-        requiresChat: true,
-        chatBadge: true,
-        children: [
-          { name: 'Chat Widgets', path: '/chat-widgets', icon: 'edit-3' },
-          { name: 'Canned Replies', path: '/chat/canned-replies', icon: 'file-text' },
-          { name: 'Chat Analytics', path: '/chat/analytics', icon: 'bar-chart' },
-        ],
-      },
+    ],
+  },
+  {
+    id: 'chat',
+    title: 'Chat',
+    items: [
+      { name: 'Conversations', path: '/chat', icon: 'message-square', requiresChat: true, chatBadge: true },
+      { name: 'Chat Widgets', path: '/chat-widgets', icon: 'edit-3', requiresChat: true },
+      { name: 'Canned Replies', path: '/chat/canned-replies', icon: 'file-text', requiresChat: true },
+      { name: 'Chat Analytics', path: '/chat/analytics', icon: 'bar-chart', requiresChat: true },
     ],
   },
   {
@@ -289,7 +314,7 @@ const workspaceNavSections: NavSection[] = [
     defaultOpen: true,
     items: [
       { name: 'Domains', path: '/domains', icon: 'globe' },
-      { name: 'SMTP Servers', path: '/smtp-servers', icon: 'server' },
+      { name: 'SMTP Servers', path: '/smtp-servers', icon: 'server', smtpAlert: true },
     ],
   },
   {
@@ -398,7 +423,7 @@ function toggleSection(id: string) {
 const visibleSections = computed(() =>
   navSections.value.filter((s) => {
     if (s.requiresWorkspace && !wsStore.isWorkspaceContext) return false
-    return true
+    return sectionItems(s).length > 0
   })
 )
 
@@ -644,6 +669,9 @@ function getIcon(name: string): string {
                   <span v-if="!sidebarCollapsed" class="nav-label">{{ item.name }}</span>
                   <span v-if="item.chatBadge && chat.awaitingReply > 0" class="nav-count"
                     :title="`${chat.awaitingReply} awaiting a reply`">{{ chat.awaitingReply }}</span>
+                  <span v-if="item.smtpAlert && smtpTrouble > 0" class="nav-alert-dot" role="img"
+                    :aria-label="`${smtpTrouble} SMTP server${smtpTrouble === 1 ? '' : 's'} need attention`"
+                    :title="`${smtpTrouble} SMTP server${smtpTrouble === 1 ? '' : 's'} paused or failing`"></span>
                 </router-link>
                 <router-link v-for="child in item.children" :key="child.path" class="nav-item nav-subitem"
                   :class="{ active: isItemActive(child) }" :title="sidebarCollapsed ? child.name : ''" :to="child.path">
@@ -925,6 +953,8 @@ function getIcon(name: string): string {
                   <span class="nav-icon" v-html="getIcon(item.icon)"></span>
                   <span class="nav-label">{{ item.name }}</span>
                   <span v-if="item.chatBadge && chat.awaitingReply > 0" class="nav-count">{{ chat.awaitingReply }}</span>
+                  <span v-if="item.smtpAlert && smtpTrouble > 0" class="nav-alert-dot" role="img"
+                    :aria-label="`${smtpTrouble} SMTP server${smtpTrouble === 1 ? '' : 's'} need attention`"></span>
                 </router-link>
                 <router-link v-for="child in item.children" :key="child.path" class="nav-item nav-subitem"
                   :class="{ active: isItemActive(child) }" @click="mobileOpen = false" :to="child.path">
@@ -1193,6 +1223,15 @@ function getIcon(name: string): string {
 
 .nav-item.active .nav-icon {
   opacity: 1;
+}
+
+.nav-alert-dot {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning-500);
+  flex: none;
 }
 
 .nav-count {

@@ -116,15 +116,43 @@ curl -G http://localhost:9000/api/v1/workspaces/current/emails \
   --data-urlencode "q=invoice has:attachment status:failed,suppressed after:2026-07-01 before:2026-07-31"
 ```
 
+## Count by status
+
+```
+GET /api/v1/workspaces/current/emails/status-counts?q=...
+```
+
+Returns how many emails match the search for each status, ignoring the search's
+own `status:` operator, so every status can show its count while one is selected.
+
+```json
+{
+  "success": true,
+  "data": [
+    {"status": "failed", "count": 55},
+    {"status": "sent", "count": 1046},
+    {"status": "suppressed", "count": 10}
+  ]
+}
+```
+
 ## In the dashboard
 
 The **Emails** page exposes the same capability: a search box that accepts every
 operator above, plus quick filters for status (multi-select), a date range, and
-an attachments toggle. Clicking a column header sorts by it (click again to
-reverse, once more to clear). The active query and sort are stored in the page
-URL, so a view can be bookmarked or shared, and it survives reloads and
-pagination. Times are shown in your browser's local timezone with a short label
-(e.g. `GMT+3`).
+an attachments toggle. Tabs above the list switch between All, Sent, Failed,
+Suppressed and In progress, each with its count for the current search. Clicking
+a column header sorts by it (click again to reverse, once more to clear). The
+active query and sort are stored in the page URL, so a view can be bookmarked or
+shared, and it survives reloads and pagination.
+
+Each row shows how long ago the email was sent; hover it for the full date and
+time in your browser's timezone. Clicking a row opens a panel beside the list
+with the sender, recipients, the SMTP server that sent it, what happened to it
+and the error of a failed send, with **Retry** and a link to the full details.
+
+Select rows with their checkboxes to retry the failed ones or add their
+recipients to the suppression list in one step.
 
 ## Email details
 

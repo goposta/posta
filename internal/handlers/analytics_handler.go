@@ -20,6 +20,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -43,6 +44,41 @@ type AnalyticsRequest struct {
 	Status string `query:"status"`
 }
 
+// WorkspaceAnalyticsRequest is AnalyticsRequest plus the workspace-only filters.
+type WorkspaceAnalyticsRequest struct {
+	From     string `query:"from"`
+	To       string `query:"to"`
+	Status   string `query:"status"`
+	Server   string `query:"server" doc:"Comma-separated SMTP server IDs"`
+	Template string `query:"template" doc:"Comma-separated template names"`
+	Sender   string `query:"sender" doc:"Comma-separated sender addresses"`
+	Source   string `query:"source" doc:"Comma-separated sources: api, campaign or other"`
+}
+
+type WorkspaceDashboardAnalyticsRequest struct {
+	From     string `query:"from"`
+	To       string `query:"to"`
+	Server   string `query:"server" doc:"Comma-separated SMTP server IDs"`
+	Template string `query:"template" doc:"Comma-separated template names"`
+	Sender   string `query:"sender" doc:"Comma-separated sender addresses"`
+	Source   string `query:"source" doc:"Comma-separated sources: api, campaign or other"`
+}
+
+type WorkspaceProviderBreakdownRequest struct {
+	From     string `query:"from"`
+	To       string `query:"to"`
+	Server   string `query:"server" doc:"Comma-separated SMTP server IDs"`
+	Template string `query:"template" doc:"Comma-separated template names"`
+	Sender   string `query:"sender" doc:"Comma-separated sender addresses"`
+	Source   string `query:"source" doc:"Comma-separated sources: api, campaign or other"`
+}
+
+// analyticsFilter parses the filter fields and reports whether results may be cached, which only unfiltered ones are.
+func analyticsFilter(server, template, sender, source string) (repositories.AnalyticsFilter, bool, error) {
+	f, err := repositories.ParseAnalyticsFilter(server, template, sender, source)
+	return f, f.Empty(), err
+}
+
 type AnalyticsResponse struct {
 	DailyCounts     []repositories.DailyCount      `json:"daily_counts"`
 	StatusBreakdown []repositories.StatusBreakdown `json:"status_breakdown"`
@@ -59,9 +95,13 @@ type DashboardAnalyticsResponse struct {
 	LatencyPercentiles *repositories.LatencyPercentiles `json:"latency_percentiles"`
 }
 
-func (h *AnalyticsHandler) UserAnalytics(c *okapi.Context, req *AnalyticsRequest) error {
+func (h *AnalyticsHandler) UserAnalytics(c *okapi.Context, req *WorkspaceAnalyticsRequest) error {
 	scope := getScope(c)
 	ctx := c.Request().Context()
+	filter, cacheable, err := analyticsFilter(req.Server, req.Template, req.Sender, req.Source)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
 
 	scopeKey := int(scope.UserID)
 	if scope.WorkspaceID != nil {
@@ -69,7 +109,7 @@ func (h *AnalyticsHandler) UserAnalytics(c *okapi.Context, req *AnalyticsRequest
 	}
 	cacheKey := cache.UserAnalyticsKey(scopeKey, req.From, req.To, req.Status)
 	var resp AnalyticsResponse
-	if h.cache.Get(ctx, cacheKey, &resp) {
+	if cacheable && h.cache.Get(ctx, cacheKey, &resp) {
 		return ok(c, resp)
 	}
 
@@ -81,11 +121,11 @@ func (h *AnalyticsHandler) UserAnalytics(c *okapi.Context, req *AnalyticsRequest
 		return c.AbortBadRequest(err.Error())
 	}
 
-	daily, err := h.repo.WorkspaceDailyCounts(*scope.WorkspaceID, from, to, req.Status)
+	daily, err := h.repo.WorkspaceDailyCounts(*scope.WorkspaceID, from, to, req.Status, filter)
 	if err != nil {
 		return c.AbortInternalServerError("failed to fetch analytics")
 	}
-	breakdown, err := h.repo.WorkspaceStatusBreakdown(*scope.WorkspaceID, from, to)
+	breakdown, err := h.repo.WorkspaceStatusBreakdown(*scope.WorkspaceID, from, to, filter)
 	if err != nil {
 		return c.AbortInternalServerError("failed to fetch analytics")
 	}
@@ -95,7 +135,9 @@ func (h *AnalyticsHandler) UserAnalytics(c *okapi.Context, req *AnalyticsRequest
 		StatusBreakdown: breakdown,
 	}
 
-	h.cache.Set(ctx, cacheKey, resp, cache.AnalyticsTTL)
+	if cacheable {
+		h.cache.Set(ctx, cacheKey, resp, cache.AnalyticsTTL)
+	}
 
 	return ok(c, resp)
 }
@@ -133,9 +175,13 @@ func (h *AnalyticsHandler) AdminAnalytics(c *okapi.Context, req *AnalyticsReques
 	return ok(c, resp)
 }
 
-func (h *AnalyticsHandler) UserDashboardAnalytics(c *okapi.Context, req *DashboardAnalyticsRequest) error {
+func (h *AnalyticsHandler) UserDashboardAnalytics(c *okapi.Context, req *WorkspaceDashboardAnalyticsRequest) error {
 	scope := getScope(c)
 	ctx := c.Request().Context()
+	filter, cacheable, err := analyticsFilter(req.Server, req.Template, req.Sender, req.Source)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
 
 	scopeKey := int(scope.UserID)
 	if scope.WorkspaceID != nil {
@@ -143,7 +189,7 @@ func (h *AnalyticsHandler) UserDashboardAnalytics(c *okapi.Context, req *Dashboa
 	}
 	cacheKey := cache.DashboardAnalyticsKey(scopeKey, req.From, req.To)
 	var resp DashboardAnalyticsResponse
-	if h.cache.Get(ctx, cacheKey, &resp) {
+	if cacheable && h.cache.Get(ctx, cacheKey, &resp) {
 		return ok(c, resp)
 	}
 
@@ -155,15 +201,15 @@ func (h *AnalyticsHandler) UserDashboardAnalytics(c *okapi.Context, req *Dashboa
 		return c.AbortBadRequest(err.Error())
 	}
 
-	delivery, err := h.repo.WorkspaceDeliveryRateTrends(*scope.WorkspaceID, from, to)
+	delivery, err := h.repo.WorkspaceDeliveryRateTrends(*scope.WorkspaceID, from, to, filter)
 	if err != nil {
 		return c.AbortInternalServerError("failed to fetch delivery rate trends")
 	}
-	bouncePoints, err := h.repo.WorkspaceBounceRateTrends(*scope.WorkspaceID, from, to)
+	bouncePoints, err := h.repo.WorkspaceBounceRateTrends(*scope.WorkspaceID, from, to, filter)
 	if err != nil {
 		return c.AbortInternalServerError("failed to fetch bounce rate trends")
 	}
-	latency, err := h.repo.WorkspaceLatencyPercentiles(*scope.WorkspaceID, from, to)
+	latency, err := h.repo.WorkspaceLatencyPercentiles(*scope.WorkspaceID, from, to, filter)
 	if err != nil {
 		return c.AbortInternalServerError("failed to fetch latency percentiles")
 	}
@@ -174,7 +220,9 @@ func (h *AnalyticsHandler) UserDashboardAnalytics(c *okapi.Context, req *Dashboa
 		LatencyPercentiles: latency,
 	}
 
-	h.cache.Set(ctx, cacheKey, resp, cache.AnalyticsTTL)
+	if cacheable {
+		h.cache.Set(ctx, cacheKey, resp, cache.AnalyticsTTL)
+	}
 	return ok(c, resp)
 }
 
@@ -188,9 +236,13 @@ type ProviderBreakdownResponse struct {
 }
 
 // UserProviderBreakdown groups delivery counts by recipient mailbox provider (Gmail, Outlook, Yahoo, ...).
-func (h *AnalyticsHandler) UserProviderBreakdown(c *okapi.Context, req *ProviderBreakdownRequest) error {
+func (h *AnalyticsHandler) UserProviderBreakdown(c *okapi.Context, req *WorkspaceProviderBreakdownRequest) error {
 	scope := getScope(c)
 	ctx := c.Request().Context()
+	filter, cacheable, err := analyticsFilter(req.Server, req.Template, req.Sender, req.Source)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
 
 	scopeKey := int(scope.UserID)
 	if scope.WorkspaceID != nil {
@@ -198,7 +250,7 @@ func (h *AnalyticsHandler) UserProviderBreakdown(c *okapi.Context, req *Provider
 	}
 	cacheKey := cache.UserProviderBreakdownKey(scopeKey, req.From, req.To)
 	var resp ProviderBreakdownResponse
-	if h.cache.Get(ctx, cacheKey, &resp) {
+	if cacheable && h.cache.Get(ctx, cacheKey, &resp) {
 		return ok(c, resp)
 	}
 
@@ -210,13 +262,15 @@ func (h *AnalyticsHandler) UserProviderBreakdown(c *okapi.Context, req *Provider
 		return c.AbortBadRequest(err.Error())
 	}
 
-	rows, err := h.repo.WorkspaceProviderBreakdown(*scope.WorkspaceID, from, to)
+	rows, err := h.repo.WorkspaceProviderBreakdown(*scope.WorkspaceID, from, to, filter)
 	if err != nil {
 		return c.AbortInternalServerError("failed to fetch provider breakdown")
 	}
 
 	resp = ProviderBreakdownResponse{Providers: rows}
-	h.cache.Set(ctx, cacheKey, resp, cache.AnalyticsTTL)
+	if cacheable {
+		h.cache.Set(ctx, cacheKey, resp, cache.AnalyticsTTL)
+	}
 	return ok(c, resp)
 }
 
@@ -284,6 +338,84 @@ func (h *AnalyticsHandler) AdminDashboardAnalytics(c *okapi.Context, req *Dashbo
 const maxAnalyticsRangeDays = 400
 
 // parseTimeRange is UTC on purpose: the queries bucket with AT TIME ZONE 'UTC', so the boundaries must agree.
+type BreakdownRequest struct {
+	By       string `query:"by" required:"true" enum:"template,domain,sender" doc:"template groups by template name, domain by the first recipient's domain, sender by the sender address"`
+	From     string `query:"from"`
+	To       string `query:"to"`
+	Server   string `query:"server" doc:"Comma-separated SMTP server IDs"`
+	Template string `query:"template" doc:"Comma-separated template names"`
+	Sender   string `query:"sender" doc:"Comma-separated sender addresses"`
+	Source   string `query:"source" doc:"Comma-separated sources: api, campaign or other"`
+}
+
+type BreakdownResponse struct {
+	By   string                      `json:"by"`
+	Rows []repositories.BreakdownRow `json:"rows"`
+}
+
+// UserBreakdown returns sent, failed, suppressed and bounced counts per template, recipient domain or sender.
+func (h *AnalyticsHandler) UserBreakdown(c *okapi.Context, req *BreakdownRequest) error {
+	scope := getScope(c)
+	filter, _, err := analyticsFilter(req.Server, req.Template, req.Sender, req.Source)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
+	if scope.WorkspaceID == nil {
+		return c.AbortBadRequest("no active workspace")
+	}
+	from, to, err := parseTimeRange(req.From, req.To)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
+	rows, err := h.repo.WorkspaceBreakdown(*scope.WorkspaceID, from, to, req.By, filter)
+	if errors.Is(err, repositories.ErrUnknownBreakdown) {
+		return c.AbortBadRequest(err.Error())
+	}
+	if err != nil {
+		return c.AbortInternalServerError("failed to fetch breakdown")
+	}
+	return ok(c, BreakdownResponse{By: req.By, Rows: rows})
+}
+
+type FailureReasonsRequest struct {
+	From     string `query:"from"`
+	To       string `query:"to"`
+	Limit    int    `query:"limit" default:"5" doc:"Most reasons to return (1-50)"`
+	Server   string `query:"server" doc:"Comma-separated SMTP server IDs"`
+	Template string `query:"template" doc:"Comma-separated template names"`
+	Sender   string `query:"sender" doc:"Comma-separated sender addresses"`
+	Source   string `query:"source" doc:"Comma-separated sources: api, campaign or other"`
+}
+
+type FailureReasonsResponse struct {
+	Reasons []repositories.FailureReason `json:"reasons"`
+}
+
+// UserFailureReasons groups the failed emails of the window by error, with recipient addresses masked.
+func (h *AnalyticsHandler) UserFailureReasons(c *okapi.Context, req *FailureReasonsRequest) error {
+	scope := getScope(c)
+	filter, _, err := analyticsFilter(req.Server, req.Template, req.Sender, req.Source)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
+	if scope.WorkspaceID == nil {
+		return c.AbortBadRequest("no active workspace")
+	}
+	from, to, err := parseTimeRange(req.From, req.To)
+	if err != nil {
+		return c.AbortBadRequest(err.Error())
+	}
+	limit := req.Limit
+	if limit < 1 || limit > 50 {
+		limit = 5
+	}
+	reasons, err := h.repo.WorkspaceFailureReasons(*scope.WorkspaceID, from, to, limit, filter)
+	if err != nil {
+		return c.AbortInternalServerError("failed to fetch failure reasons")
+	}
+	return ok(c, FailureReasonsResponse{Reasons: reasons})
+}
+
 func parseTimeRange(fromStr, toStr string) (time.Time, time.Time, error) {
 	now := time.Now().UTC()
 	to := endOfUTCDay(now)

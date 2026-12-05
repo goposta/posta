@@ -20,6 +20,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,6 +43,7 @@ type SMTPHandler struct {
 }
 type CreateSMTPRequest struct {
 	Body struct {
+		Name          string   `json:"name" maxLength:"100" doc:"Optional label shown instead of the host"`
 		Host          string   `json:"host" required:"true"`
 		Port          int      `json:"port" required:"true"`
 		Username      string   `json:"username"`
@@ -56,6 +58,7 @@ type CreateSMTPRequest struct {
 type UpdateSMTPRequest struct {
 	ID   int `param:"id"`
 	Body struct {
+		Name          *string   `json:"name" doc:"Optional label shown instead of the host; empty clears it"`
 		Host          string    `json:"host"`
 		Port          int       `json:"port"`
 		Username      string    `json:"username"`
@@ -82,8 +85,41 @@ type SMTPStatsRequest struct {
 	Days int `query:"days" default:"30" doc:"Number of UTC days to cover, today included (1-365)"`
 }
 type SMTPStatsSummaryRequest struct {
-	Days int `query:"days" default:"30" doc:"Number of UTC days to cover, today included (1-365)"`
+	Days int    `query:"days" default:"30" doc:"Number of UTC days to cover, today included (1-365); ignored when from or to is set"`
+	From string `query:"from" doc:"First UTC day, like 2026-01-31"`
+	To   string `query:"to" doc:"Last UTC day, like 2026-01-31"`
 }
+
+type ResolveSMTPRequest struct {
+	Sender string `query:"sender" required:"true" doc:"Sender address to check"`
+}
+
+// SMTPResolution lists the servers an email from Sender would try, in order, and why the others are left out.
+type SMTPResolution struct {
+	Sender     string          `json:"sender"`
+	Candidates []SMTPCandidate `json:"candidates"`
+	Skipped    []SMTPSkipped   `json:"skipped"`
+	Problem    string          `json:"problem,omitempty" doc:"no_enabled_server or sender_not_allowed when no server of the workspace would send"`
+}
+
+type SMTPCandidate struct {
+	ID          uint       `json:"id"`
+	Name        string     `json:"name"`
+	Host        string     `json:"host"`
+	Priority    int        `json:"priority"`
+	Weight      int        `json:"weight"`
+	Match       string     `json:"match" doc:"listed when allowed_emails names the sender, any_sender when the list is empty"`
+	PausedUntil *time.Time `json:"paused_until,omitempty"`
+}
+
+type SMTPSkipped struct {
+	ID     uint   `json:"id"`
+	Name   string `json:"name"`
+	Host   string `json:"host"`
+	Reason string `json:"reason" doc:"disabled, invalid or sender_not_allowed"`
+}
+
+const maxSMTPNameLength = 100
 
 const maxSMTPStatsDays = 365
 
@@ -150,6 +186,10 @@ func (h *SMTPHandler) Create(c *okapi.Context, req *CreateSMTPRequest) error {
 		}
 	}
 
+	name := strings.TrimSpace(req.Body.Name)
+	if len(name) > maxSMTPNameLength {
+		return c.AbortBadRequest(fmt.Sprintf("name must be at most %d characters", maxSMTPNameLength))
+	}
 	if err := h.validateAllowedEmails(scope, req.Body.AllowedEmails); err != nil {
 		return c.AbortBadRequest(err.Error())
 	}
@@ -169,6 +209,7 @@ func (h *SMTPHandler) Create(c *okapi.Context, req *CreateSMTPRequest) error {
 	server := &models.SMTPServer{
 		UserID:        scope.UserID,
 		WorkspaceID:   scope.WorkspaceID,
+		Name:          name,
 		Host:          req.Body.Host,
 		Port:          req.Body.Port,
 		Username:      req.Body.Username,
@@ -222,12 +263,70 @@ func (h *SMTPHandler) Stats(c *okapi.Context, req *SMTPStatsRequest) error {
 }
 
 func (h *SMTPHandler) StatsSummary(c *okapi.Context, req *SMTPStatsSummaryRequest) error {
-	from, _ := statsWindow(req.Days)
-	totals, err := h.repo.StatsByScope(getScope(c), from)
+	from, to := statsWindow(req.Days)
+	if req.From != "" || req.To != "" {
+		var err error
+		if from, to, err = parseTimeRange(req.From, req.To); err != nil {
+			return c.AbortBadRequest(err.Error())
+		}
+	}
+	stats, err := h.repo.StatsByScope(getScope(c), from, to)
 	if err != nil {
 		return c.AbortInternalServerError("failed to load SMTP server statistics")
 	}
-	return ok(c, totals)
+	return ok(c, stats)
+}
+
+// Resolve shows which servers would send as an address, using the same ranking as a real send minus the weighted draw.
+func (h *SMTPHandler) Resolve(c *okapi.Context, req *ResolveSMTPRequest) error {
+	sender := strings.TrimSpace(req.Sender)
+	if sender == "" {
+		return c.AbortBadRequest("sender is required")
+	}
+	servers, _, err := h.repo.FindByScope(getScope(c), 1000, 0)
+	if err != nil {
+		return c.AbortInternalServerError("failed to load SMTP servers")
+	}
+	res := ResolveSMTPServers(servers, sender, time.Now())
+	return ok(c, res)
+}
+
+// ResolveSMTPServers explains the selection order for sender over all of a scope's servers.
+func ResolveSMTPServers(servers []models.SMTPServer, sender string, now time.Time) SMTPResolution {
+	res := SMTPResolution{Sender: sender, Candidates: []SMTPCandidate{}, Skipped: []SMTPSkipped{}}
+	var enabled []models.SMTPServer
+	for _, s := range servers {
+		if s.IsEnabled() {
+			enabled = append(enabled, s)
+			continue
+		}
+		res.Skipped = append(res.Skipped, SMTPSkipped{ID: s.ID, Name: s.Name, Host: s.Host, Reason: s.Status})
+	}
+	ranked, err := repositories.RankSMTPServersForSender(enabled, sender)
+	switch {
+	case errors.Is(err, repositories.ErrNoSMTPServer):
+		res.Problem = "no_enabled_server"
+	case errors.Is(err, repositories.ErrSenderNotAllowed):
+		res.Problem = "sender_not_allowed"
+	}
+	used := make(map[uint]bool, len(ranked))
+	for _, s := range ranked {
+		used[s.ID] = true
+		cand := SMTPCandidate{ID: s.ID, Name: s.Name, Host: s.Host, Priority: s.Priority, Weight: s.Weight, Match: "any_sender"}
+		if len(s.AllowedEmails) > 0 {
+			cand.Match = "listed"
+		}
+		if s.CircuitOpen(now) {
+			cand.PausedUntil = s.CircuitOpenUntil
+		}
+		res.Candidates = append(res.Candidates, cand)
+	}
+	for _, s := range enabled {
+		if !used[s.ID] {
+			res.Skipped = append(res.Skipped, SMTPSkipped{ID: s.ID, Name: s.Name, Host: s.Host, Reason: "sender_not_allowed"})
+		}
+	}
+	return res
 }
 
 func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
@@ -241,6 +340,13 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 
 	connectionChanged := false
 
+	if req.Body.Name != nil {
+		name := strings.TrimSpace(*req.Body.Name)
+		if len(name) > maxSMTPNameLength {
+			return c.AbortBadRequest(fmt.Sprintf("name must be at most %d characters", maxSMTPNameLength))
+		}
+		server.Name = name
+	}
 	if req.Body.Host != "" && req.Body.Host != server.Host {
 		server.Host = req.Body.Host
 		connectionChanged = true

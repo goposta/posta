@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useRouter } from "vue-router";
-import Sparkline from "../../components/Sparkline.vue";
-import type { DashboardStats } from "../../api/types";
+import MiniBars from "../../components/MiniBars.vue";
+import type { BounceRatePoint, DashboardStats, DeliveryRatePoint } from "../../api/types";
+import { delta, rateOf, type WindowTotals } from "../analytics/chart";
 
-const props = defineProps<{ stats: DashboardStats }>();
+const props = defineProps<{
+  stats: DashboardStats;
+  trends: DeliveryRatePoint[];
+  bounces: BounceRatePoint[];
+  current: WindowTotals;
+  previous: WindowTotals | null;
+  from: string;
+}>();
 const router = useRouter();
 
-const sentSeries = computed(() => props.stats.daily_volume.map((d) => d.sent));
-const failedSeries = computed(() => props.stats.daily_volume.map((d) => d.failed));
+const sentSeries = computed(() => props.trends.map((d) => d.sent));
+const failedSeries = computed(() => props.trends.map((d) => d.failed));
+const bounceSeries = computed(() => props.bounces.map((d) => d.hard + d.soft + d.complaint));
 
-const deliveryRate = computed(() => {
-  const s = props.stats;
-  const attempted = s.sent_emails + s.failed_emails;
-  return attempted === 0 ? 0 : (s.sent_emails / attempted) * 100;
-});
+const deliveryRate = computed(() => rateOf(props.current.sent, props.current));
+const bounceRate = computed(() => rateOf(props.current.bounces, props.current));
+const priorDelivery = computed(() => (props.previous ? rateOf(props.previous.sent, props.previous) : null));
+const priorBounce = computed(() => (props.previous ? rateOf(props.previous.bounces, props.previous) : null));
 
 const inFlight = computed(() => props.stats.queued_emails + props.stats.processing_emails);
 
@@ -24,53 +32,89 @@ function formatNumber(n: number): string {
   return n.toLocaleString();
 }
 
-function deliveryTone(rate: number) {
-  if (rate >= 98) return "success";
+interface Change {
+  text: string;
+  tone: "good" | "bad" | "flat";
+}
+
+// Percent change for counts, percentage points for rates; null hides the line rather than inventing a baseline.
+function change(cur: number | null, prev: number | null, kind: "count" | "points", higherIsBetter: boolean): Change | null {
+  if (cur === null || prev === null || !props.previous) return null;
+  const diff = kind === "count" ? delta(cur, prev) : cur - prev;
+  if (diff === null) return null;
+  if (Math.abs(diff) < 0.05) return { text: "no change", tone: "flat" };
+  const arrow = diff > 0 ? "▲" : "▼";
+  const value = kind === "count" ? `${Math.abs(diff).toFixed(0)}%` : `${Math.abs(diff).toFixed(1)} pt`;
+  return { text: `${arrow} ${value}`, tone: diff > 0 === higherIsBetter ? "good" : "bad" };
+}
+
+const sentChange = computed(() => change(props.current.sent, props.previous?.sent ?? null, "count", true));
+const deliveryChange = computed(() => change(deliveryRate.value, priorDelivery.value, "points", true));
+const bounceChange = computed(() => change(bounceRate.value, priorBounce.value, "points", false));
+const failedChange = computed(() => change(props.current.failed, props.previous?.failed ?? null, "count", false));
+
+function deliveryTone(rate: number | null) {
+  if (rate === null || rate >= 98) return "success";
   if (rate >= 90) return "warning";
   return "danger";
+}
+
+function emailsWith(q: string) {
+  router.push({ path: "/emails", query: { q } });
 }
 </script>
 
 <template>
   <div class="stats-grid">
-    <button class="stat-card stat-clickable" @click="router.push('/emails')">
+    <button class="stat-card stat-clickable" @click="emailsWith(`status:sent after:${from}`)">
       <div class="stat-header">
-        <div class="stat-label">Total emails</div>
-        <div class="stat-icon stat-icon-primary">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-        </div>
+        <div class="stat-label">Delivered</div>
+        <span v-if="sentChange" class="stat-change" :class="`stat-change--${sentChange.tone}`">{{ sentChange.text }}</span>
       </div>
-      <div class="stat-value">{{ formatNumber(stats.total_emails) }}</div>
-      <Sparkline class="stat-spark" :values="sentSeries" :height="28" />
+      <div class="stat-value">{{ formatNumber(current.sent) }}</div>
+      <MiniBars class="stat-spark" :values="sentSeries" :height="28" />
+      <div class="stat-sub">of {{ formatNumber(current.sent + current.failed) }} attempted</div>
     </button>
 
     <button class="stat-card stat-clickable" @click="router.push('/analytics')">
       <div class="stat-header">
         <div class="stat-label">Delivery rate</div>
-        <div class="stat-icon" :class="`stat-icon-${deliveryTone(deliveryRate)}`">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-        </div>
+        <span v-if="deliveryChange" class="stat-change" :class="`stat-change--${deliveryChange.tone}`">{{ deliveryChange.text }}</span>
       </div>
-      <div class="stat-value">{{ deliveryRate.toFixed(1) }}%</div>
-      <div class="stat-sub">{{ formatNumber(stats.sent_emails) }} delivered of {{ formatNumber(stats.sent_emails + stats.failed_emails) }} attempted</div>
+      <div class="stat-value" :class="`stat-value--${deliveryTone(deliveryRate)}`">
+        {{ deliveryRate === null ? "–" : `${deliveryRate.toFixed(1)}%` }}
+      </div>
+      <div class="stat-sub">
+        <template v-if="priorDelivery !== null">{{ priorDelivery.toFixed(1) }}% the period before</template>
+        <template v-else>no earlier period to compare</template>
+      </div>
+    </button>
+
+    <button class="stat-card stat-clickable" @click="router.push('/bounces')">
+      <div class="stat-header">
+        <div class="stat-label">Bounce rate</div>
+        <span v-if="bounceChange" class="stat-change" :class="`stat-change--${bounceChange.tone}`">{{ bounceChange.text }}</span>
+      </div>
+      <div class="stat-value">{{ bounceRate === null ? "–" : `${bounceRate.toFixed(1)}%` }}</div>
+      <MiniBars class="stat-spark" :values="bounceSeries.map(() => 0)" :alert="bounceSeries" :height="28" />
+      <div class="stat-sub">{{ formatNumber(current.bounces) }} bounces and complaints</div>
     </button>
 
     <button
       class="stat-card stat-clickable"
-      :class="{ 'stat-alert': stats.failed_emails > 0 && stats.failure_rate >= 10 }"
-      @click="router.push('/emails?status=failed')"
+      :class="{ 'stat-alert': current.failed > 0 && (deliveryRate ?? 100) < 90 }"
+      @click="emailsWith(`status:failed after:${from}`)"
     >
       <div class="stat-header">
         <div class="stat-label">Failed</div>
-        <div class="stat-icon stat-icon-danger">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-        </div>
+        <span v-if="failedChange" class="stat-change" :class="`stat-change--${failedChange.tone}`">{{ failedChange.text }}</span>
       </div>
-      <div class="stat-value">{{ formatNumber(stats.failed_emails) }}</div>
-      <Sparkline class="stat-spark" :values="failedSeries" :height="28" stroke="var(--danger-500)" />
+      <div class="stat-value">{{ formatNumber(current.failed) }}</div>
+      <MiniBars class="stat-spark" :values="failedSeries.map(() => 0)" :alert="failedSeries" :height="28" />
+      <div class="stat-sub">{{ formatNumber(stats.suppressed_emails) }} suppressed in all</div>
     </button>
 
-    <button v-if="inFlight > 0" class="stat-card stat-clickable" @click="router.push('/emails?status=queued')">
+    <button v-if="inFlight > 0" class="stat-card stat-clickable" @click="emailsWith('status:pending,queued,processing')">
       <div class="stat-header">
         <div class="stat-label">In flight</div>
         <div class="stat-icon stat-icon-info">
@@ -144,9 +188,22 @@ function deliveryTone(rate: number) {
 }
 
 .stat-spark {
-  margin-top: 10px;
+  margin: 10px 0 6px;
   width: 100%;
 }
+
+.stat-change {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stat-change--good { color: var(--success-text); }
+.stat-change--bad { color: var(--danger-text); }
+.stat-change--flat { color: var(--text-tertiary); }
+
+.stat-value--warning { color: var(--warning-600); }
+.stat-value--danger { color: var(--danger-600); }
 
 .stat-sub-strong {
   color: var(--warning-600);
