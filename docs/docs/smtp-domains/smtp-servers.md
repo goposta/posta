@@ -58,6 +58,16 @@ When a workspace has several enabled SMTP servers, Posta picks one per email fro
 
 The shared servers an operator configures are used only when the workspace has no enabled SMTP server of its own.
 
+## Fault Isolation
+
+A failing SMTP server does not hold up mail that another server can send. When a send fails because of the server itself (it cannot be reached, TLS or authentication fails, or it answers `421`), Posta records the failure and tries the next server allowed for that sender, in the order above. A rejection of the message itself, such as `550 user unknown`, is not a server fault: it does not move the email to another server.
+
+After 3 server faults in a row, the server is **paused** for 5 minutes and left out of selection. Once the pause ends, the next email tries it again: a success clears the failure count, and another fault pauses it again. A passing **Test Connection** also clears it. The dashboard shows a paused server with a **Paused** badge, and its detail page shows when the pause ends and the last error.
+
+When every server allowed for a sender is paused, queued emails stay queued and are retried later without using up their retries.
+
+Pausing is separate from the **Enabled**/**Disabled** status: a paused server needs no action to come back.
+
 :::note
 Passwords are never returned in API responses.
 :::

@@ -21,6 +21,8 @@ package retry
 
 import (
 	"context"
+	"errors"
+	"net/mail"
 	"sync"
 	"time"
 
@@ -112,7 +114,11 @@ func (w *Worker) processRetries() {
 		return
 	}
 
+	now := time.Now()
 	for _, server := range smtpServers {
+		if server.CircuitOpen(now) {
+			continue
+		}
 		var emails []models.Email
 		if server.WorkspaceID != nil {
 			emails, err = w.emailRepo.FindFailedForRetryByWorkspace(*server.WorkspaceID, server.MaxRetries)
@@ -125,12 +131,12 @@ func (w *Worker) processRetries() {
 		}
 
 		for i := range emails {
-			w.retryEmail(&emails[i], &server)
+			w.retryEmail(&emails[i])
 		}
 	}
 }
 
-func (w *Worker) retryEmail(em *models.Email, server *models.SMTPServer) {
+func (w *Worker) retryEmail(em *models.Email) {
 	if w.onRetry != nil {
 		w.onRetry()
 	}
@@ -150,9 +156,22 @@ func (w *Worker) retryEmail(em *models.Email, server *models.SMTPServer) {
 		return
 	}
 
+	candidates, err := w.smtpRepo.FindCandidatesForSender(em.UserID, em.WorkspaceID, extractEmail(em.Sender))
+	if err != nil {
+		logger.Debug("retry worker: no SMTP server for sender", "id", em.ID, "error", err)
+		return
+	}
+	used, err := email.SendWithFailover(w.smtpRepo, candidates, func(srv *models.SMTPServer) error {
+		return w.sender.Send(srv, em.Sender, em.Recipients, em.Subject, em.HTMLBody, em.TextBody, nil, nil, em.ListUnsubscribeURL, em.ListUnsubscribeMailto, em.ListUnsubscribePost)
+	})
+	if errors.Is(err, email.ErrSMTPUnavailable) {
+		return
+	}
 	em.RetryCount++
-
-	if err := w.sender.Send(server, em.Sender, em.Recipients, em.Subject, em.HTMLBody, em.TextBody, nil, nil, em.ListUnsubscribeURL, em.ListUnsubscribeMailto, em.ListUnsubscribePost); err != nil {
+	if used != nil {
+		em.SMTPHostname = used.Host
+	}
+	if err != nil {
 		em.ErrorMessage = err.Error()
 		_ = w.emailRepo.Update(em)
 		logger.Debug("retry worker: email retry failed", "id", em.ID, "attempt", em.RetryCount, "error", err)
@@ -172,4 +191,11 @@ func (w *Worker) retryEmail(em *models.Email, server *models.SMTPServer) {
 	if w.onSent != nil {
 		w.onSent()
 	}
+}
+
+func extractEmail(from string) string {
+	if addr, err := mail.ParseAddress(from); err == nil {
+		return addr.Address
+	}
+	return from
 }

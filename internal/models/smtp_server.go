@@ -57,13 +57,22 @@ type SMTPServer struct {
 	Status          string         `json:"status" gorm:"default:enabled;not null"`
 	ValidationError string         `json:"validation_error" gorm:"type:text"`
 	ValidatedAt     *time.Time     `json:"validated_at"`
-	CreatedAt       time.Time      `json:"created_at"`
+	// The circuit breaker is separate from Status, so a passing fault never needs a manual re-enable.
+	ConsecutiveFailures int        `json:"consecutive_failures" gorm:"not null;default:0"`
+	LastFailureAt       *time.Time `json:"last_failure_at"`
+	LastFailureError    string     `json:"last_failure_error" gorm:"type:text"`
+	CircuitOpenUntil    *time.Time `json:"circuit_open_until"`
+	CreatedAt           time.Time  `json:"created_at"`
 
 	User User `json:"-" gorm:"foreignKey:UserID"`
 }
 
 func (s *SMTPServer) IsEnabled() bool {
 	return s.Status == SMTPStatusEnabled
+}
+
+func (s *SMTPServer) CircuitOpen(now time.Time) bool {
+	return s.CircuitOpenUntil != nil && now.Before(*s.CircuitOpenUntil)
 }
 
 // BeforeSave encrypts the password with AES-256-GCM if POSTA_ENCRYPTION_KEY is set, otherwise only base64.

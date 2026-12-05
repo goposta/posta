@@ -80,6 +80,10 @@ async function save() {
   }
 }
 
+function isPaused(s: SmtpServer) {
+  return !!s.circuit_open_until && new Date(s.circuit_open_until) > new Date()
+}
+
 async function toggleStatus() {
   if (!server.value) return
   try {
@@ -159,7 +163,8 @@ onMounted(fetchServer)
         <div class="card-header">
           <h2>{{ server.host }}:{{ server.port }}</h2>
           <div class="flex gap-2">
-            <span class="badge badge-success" v-if="server.status === 'enabled'">Enabled</span>
+            <span class="badge badge-warning" v-if="server.status === 'enabled' && isPaused(server)">Paused</span>
+            <span class="badge badge-success" v-else-if="server.status === 'enabled'">Enabled</span>
             <span class="badge badge-danger" v-else-if="server.status === 'invalid'">Invalid</span>
             <span class="badge badge-neutral" v-else>Disabled</span>
           </div>
@@ -208,6 +213,14 @@ onMounted(fetchServer)
               <tr v-if="server.status === 'invalid' && server.validation_error">
                 <td style="font-weight: 600;">Validation Error</td>
                 <td style="color: var(--color-danger, #e53e3e);">{{ server.validation_error }}</td>
+              </tr>
+              <tr v-if="isPaused(server)">
+                <td style="font-weight: 600;">Paused Until</td>
+                <td>{{ formatDate(server.circuit_open_until) }} <span class="text-muted">(after {{ server.consecutive_failures }} failures in a row; other servers for the same sender are used meanwhile)</span></td>
+              </tr>
+              <tr v-if="server.consecutive_failures > 0 && server.last_failure_error">
+                <td style="font-weight: 600;">Last Failure</td>
+                <td>{{ formatDate(server.last_failure_at) }}: <span style="color: var(--color-danger, #e53e3e);">{{ server.last_failure_error }}</span></td>
               </tr>
               <tr>
                 <td style="font-weight: 600;">Last Validated</td>
