@@ -237,12 +237,11 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 	} else if connectionChanged {
 		now := time.Now()
 		server.ValidatedAt = &now
-		if err := h.sender.TestConnection(server); err != nil {
-			server.Status = models.SMTPStatusInvalid
-			server.ValidationError = email.DescribeSMTPError(err)
-		} else {
-			server.Status = models.SMTPStatusEnabled
-			server.ValidationError = ""
+		testErr := h.sender.TestConnection(server)
+		server.Status = statusAfterTest(server.Status, testErr)
+		server.ValidationError = ""
+		if testErr != nil {
+			server.ValidationError = email.DescribeSMTPError(testErr)
 		}
 	}
 
@@ -298,23 +297,37 @@ func (h *SMTPHandler) Test(c *okapi.Context, req *TestSMTPRequest) error {
 	}
 
 	now := time.Now()
-	if err := h.sender.TestConnection(server); err != nil {
+	testErr := h.sender.TestConnection(server)
+	status := statusAfterTest(server.Status, testErr)
+	if testErr != nil {
 		// Workspace members read this: the reason, not the network details.
-		reason := email.DescribeSMTPError(err)
-		_ = h.repo.SetStatus(server.ID, models.SMTPStatusInvalid, reason)
+		reason := email.DescribeSMTPError(testErr)
+		_ = h.repo.SetStatus(server.ID, status, reason)
 		return ok(c, okapi.M{
 			"success":      false,
 			"message":      reason,
-			"status":       models.SMTPStatusInvalid,
+			"status":       status,
 			"validated_at": now,
 		})
 	}
 
-	_ = h.repo.SetStatus(server.ID, models.SMTPStatusEnabled, "")
+	_ = h.repo.SetStatus(server.ID, status, "")
 	return ok(c, okapi.M{
 		"success":      true,
 		"message":      "connection successful",
-		"status":       models.SMTPStatusEnabled,
+		"status":       status,
 		"validated_at": now,
 	})
+}
+
+// statusAfterTest keeps a manually disabled server disabled: only an explicit status change re-enables it.
+func statusAfterTest(current string, testErr error) string {
+	switch {
+	case current == models.SMTPStatusDisabled:
+		return models.SMTPStatusDisabled
+	case testErr != nil:
+		return models.SMTPStatusInvalid
+	default:
+		return models.SMTPStatusEnabled
+	}
 }
