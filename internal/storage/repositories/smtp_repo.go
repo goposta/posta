@@ -20,8 +20,16 @@
 package repositories
 
 import (
+	"errors"
+	"strings"
+
 	"github.com/goposta/posta/internal/models"
 	"gorm.io/gorm"
+)
+
+var (
+	ErrNoSMTPServer     = errors.New("no SMTP server configured")
+	ErrSenderNotAllowed = errors.New("no SMTP server allows this sender")
 )
 
 type SMTPRepository struct {
@@ -75,14 +83,6 @@ func (r *SMTPRepository) FindAllWithRetries() ([]models.SMTPServer, error) {
 	return servers, nil
 }
 
-func (r *SMTPRepository) FindFirstByUserID(userID uint) (*models.SMTPServer, error) {
-	var server models.SMTPServer
-	if err := r.db.Where("user_id = ? AND status = ? AND workspace_id IS NULL", userID, models.SMTPStatusEnabled).First(&server).Error; err != nil {
-		return nil, err
-	}
-	return &server, nil
-}
-
 func (r *SMTPRepository) FindByWorkspaceID(workspaceID uint, limit, offset int) ([]models.SMTPServer, int64, error) {
 	var servers []models.SMTPServer
 	var total int64
@@ -113,12 +113,46 @@ func (r *SMTPRepository) FindByScope(scope ResourceScope, limit, offset int) ([]
 	return items, total, nil
 }
 
-func (r *SMTPRepository) FindFirstByWorkspaceID(workspaceID uint) (*models.SMTPServer, error) {
-	var server models.SMTPServer
-	if err := r.db.Where("workspace_id = ? AND status = ?", workspaceID, models.SMTPStatusEnabled).First(&server).Error; err != nil {
+// FindForSender returns the enabled server of the workspace, or of the user without one, that may send as sender.
+func (r *SMTPRepository) FindForSender(userID uint, workspaceID *uint, sender string) (*models.SMTPServer, error) {
+	q := r.db.Where("status = ?", models.SMTPStatusEnabled)
+	if workspaceID != nil {
+		q = q.Where("workspace_id = ?", *workspaceID)
+	} else {
+		q = q.Where("user_id = ? AND workspace_id IS NULL", userID)
+	}
+	var servers []models.SMTPServer
+	if err := q.Order("id").Find(&servers).Error; err != nil {
 		return nil, err
 	}
-	return &server, nil
+	return SelectSMTPServerForSender(servers, sender)
+}
+
+// SelectSMTPServerForSender prefers a server that lists sender over one with no allowed emails, then the lowest ID.
+func SelectSMTPServerForSender(servers []models.SMTPServer, sender string) (*models.SMTPServer, error) {
+	if len(servers) == 0 {
+		return nil, ErrNoSMTPServer
+	}
+	sender = strings.ToLower(strings.TrimSpace(sender))
+	var catchAll *models.SMTPServer
+	for i := range servers {
+		srv := &servers[i]
+		if len(srv.AllowedEmails) == 0 {
+			if catchAll == nil {
+				catchAll = srv
+			}
+			continue
+		}
+		for _, e := range srv.AllowedEmails {
+			if strings.ToLower(strings.TrimSpace(e)) == sender {
+				return srv, nil
+			}
+		}
+	}
+	if catchAll != nil {
+		return catchAll, nil
+	}
+	return nil, ErrSenderNotAllowed
 }
 
 // FindSystem ignores status: a dashboard toggle must not lock operators out of password resets and security alerts.

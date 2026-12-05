@@ -160,28 +160,16 @@ func (h *EmailSendHandler) ProcessTask(ctx context.Context, t *asynq.Task) error
 	var smtpServer *models.SMTPServer
 	var sharedServerID uint // non-zero when a shared server is used
 
-	var userServer *models.SMTPServer
-	if em.WorkspaceID != nil {
-		userServer, err = h.smtpRepo.FindFirstByWorkspaceID(*em.WorkspaceID)
-	} else {
-		userServer, err = h.smtpRepo.FindFirstByUserID(em.UserID)
-	}
-	if err == nil {
-		if len(userServer.AllowedEmails) > 0 {
-			allowed := false
-			for _, e := range userServer.AllowedEmails {
-				if e == senderAddr {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				h.markFailed(em, fmt.Sprintf("sender %q is not in the allowed emails list", em.Sender))
-				return nil
-			}
-		}
+	userServer, err := h.smtpRepo.FindForSender(em.UserID, em.WorkspaceID, senderAddr)
+	switch {
+	case err == nil:
 		smtpServer = userServer
-	} else {
+	case errors.Is(err, repositories.ErrSenderNotAllowed):
+		h.markFailed(em, fmt.Sprintf("no SMTP server allows sender %q", em.Sender))
+		return nil
+	case !errors.Is(err, repositories.ErrNoSMTPServer):
+		return fmt.Errorf("find SMTP server: %w", err)
+	default:
 		if h.serverRepo != nil {
 			domain := senderDomain(senderAddr)
 			if domain != "" {

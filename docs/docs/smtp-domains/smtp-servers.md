@@ -50,6 +50,14 @@ Verify SMTP credentials and connectivity before sending via `POST /api/v1/worksp
 
 Use `allowed_emails` to restrict which sender addresses can use a specific SMTP server. This is useful when different servers are configured for different brands or departments.
 
+When a workspace has several enabled SMTP servers, Posta picks one per email from its sender address:
+
+1. A server whose `allowed_emails` contains the sender (compared case-insensitively). If several do, the oldest server wins.
+2. Otherwise, a server with an empty `allowed_emails` list, which accepts any sender. If several do, the oldest server wins.
+3. Otherwise, the email fails with `no SMTP server allows sender "..."`.
+
+The shared servers an operator configures are used only when the workspace has no enabled SMTP server of its own.
+
 :::note
 Passwords are never returned in API responses.
 :::
