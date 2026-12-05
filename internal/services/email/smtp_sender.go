@@ -310,7 +310,9 @@ func sendViaClient(client *smtp.Client, auth smtp.Auth, from string, to []string
 		return wrapSendError("DATA", "", fmt.Errorf("SMTP close failed: %w", err))
 	}
 
-	return client.Quit()
+	// The 250 after DATA means the server took the message; failing on QUIT would make a retry deliver it twice.
+	_ = client.Quit()
+	return nil
 }
 
 func wrapSendError(stage, recipient string, err error) error {

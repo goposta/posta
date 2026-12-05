@@ -20,6 +20,7 @@
 package email
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"mime"
@@ -29,6 +30,7 @@ import (
 	"net/textproto"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -305,5 +307,97 @@ func TestWorkspaceSMTPNetwork(t *testing.T) {
 	err = NewSMTPSender().TestConnection(&models.SMTPServer{WorkspaceID: &ws, IsSystem: true, Host: "127.0.0.1", Port: port})
 	if errors.Is(err, netguard.ErrBlocked) {
 		t.Errorf("system server blocked: %v", err)
+	}
+}
+
+// fakeSMTP accepts one message per connection and answers QUIT with quitReply, or drops the connection when it is empty.
+func fakeSMTP(t *testing.T, dataReply, quitReply string) (port int, delivered *int32) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var count int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				r := bufio.NewReader(c)
+				reply := func(s string) { _, _ = c.Write([]byte(s + "\r\n")) }
+				reply("220 fake ESMTP")
+				inData := false
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					line = strings.TrimRight(line, "\r\n")
+					if inData {
+						if line == "." {
+							inData = false
+							if strings.HasPrefix(dataReply, "250") {
+								atomic.AddInt32(&count, 1)
+							}
+							reply(dataReply)
+						}
+						continue
+					}
+					switch cmd := strings.ToUpper(strings.SplitN(line, " ", 2)[0]); cmd {
+					case "EHLO", "HELO":
+						reply("250 fake")
+					case "DATA":
+						inData = true
+						reply("354 go ahead")
+					case "QUIT":
+						if quitReply == "" {
+							return
+						}
+						reply(quitReply)
+						return
+					default:
+						reply("250 ok")
+					}
+				}
+			}(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, &count
+}
+
+func TestSendSucceedsWhenQuitFailsAfterAcceptedData(t *testing.T) {
+	for name, quit := range map[string]string{
+		"QUIT rejected":      "500 not now",
+		"connection dropped": "",
+		"normal QUIT":        "221 bye",
+	} {
+		t.Run(name, func(t *testing.T) {
+			port, delivered := fakeSMTP(t, "250 queued", quit)
+			err := NewSMTPSender().Send(&models.SMTPServer{Host: "127.0.0.1", Port: port, Encryption: models.EncryptionNone},
+				"a@test.local", []string{"b@test.local"}, "s", "", "hi", nil, nil, "", "", false)
+			if err != nil {
+				t.Fatalf("send reported %v after the server accepted the message", err)
+			}
+			if got := atomic.LoadInt32(delivered); got != 1 {
+				t.Fatalf("delivered %d times, want 1", got)
+			}
+		})
+	}
+}
+
+func TestSendFailsWhenDataRejected(t *testing.T) {
+	port, delivered := fakeSMTP(t, "554 rejected", "221 bye")
+	err := NewSMTPSender().Send(&models.SMTPServer{Host: "127.0.0.1", Port: port, Encryption: models.EncryptionNone},
+		"a@test.local", []string{"b@test.local"}, "s", "", "hi", nil, nil, "", "", false)
+	var se *SendError
+	if !errors.As(err, &se) || se.Stage != "DATA" || se.Code != 554 {
+		t.Fatalf("want a DATA 554 SendError, got %v", err)
+	}
+	if atomic.LoadInt32(delivered) != 0 {
+		t.Fatal("a rejected message must not count as delivered")
 	}
 }
