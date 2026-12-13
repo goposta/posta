@@ -4,10 +4,11 @@ import { useId } from 'vue'
 // Mask ids are document-global, so each instance needs its own.
 const uid = useId()
 const square = 'M104,0 H408 A104,104 0 0 1 512,104 V408 A104,104 0 0 1 408,512 H104 A104,104 0 0 1 0,408 V104 A104,104 0 0 1 104,0 Z'
+const tray = 'M80,252 H178 L204,300 H308 L334,252 H432 V364 A44,44 0 0 1 388,408 H124 A44,44 0 0 1 80,364 Z'
 </script>
 
 <template>
-  <div class="suite" role="img" aria-label="Part of Posta Suite: Posta, Posta Mail and Posta Webmail">
+  <div class="suite" role="img" aria-label="Part of Posta Suite: Posta, Posta Mail, Posta Webmail and Posta Inbox">
     <span class="suite-part">Part of</span>
     <span class="suite-icons" aria-hidden="true">
       <svg viewBox="0 0 512 512" width="22" height="22">
@@ -41,6 +42,25 @@ const square = 'M104,0 H408 A104,104 0 0 1 512,104 V408 A104,104 0 0 1 408,512 H
         </mask>
         <g class="gl">
           <g :mask="`url(#${uid}-webmail)`"><rect x="80" y="104" width="352" height="304" rx="44" /></g>
+        </g>
+      </svg>
+      <svg viewBox="0 0 512 512" width="22" height="22">
+        <title>Posta Inbox</title>
+        <path class="sq" :d="square" />
+        <mask :id="`${uid}-inbox-env`" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+          <rect width="512" height="512" fill="#fff" />
+          <polyline points="166,124 256,190 346,124" fill="none" stroke="#000" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" />
+          <path :d="tray" fill="#000" stroke="#000" stroke-width="40" stroke-linejoin="round" />
+          <circle cx="378" cy="118" r="72" fill="#000" />
+        </mask>
+        <mask :id="`${uid}-inbox-tray`" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+          <rect width="512" height="512" fill="#fff" />
+          <circle cx="378" cy="118" r="72" fill="#000" />
+        </mask>
+        <g class="gl">
+          <g :mask="`url(#${uid}-inbox-env)`"><rect x="142" y="100" width="228" height="164" rx="30" /></g>
+          <path :d="tray" :mask="`url(#${uid}-inbox-tray)`" />
+          <circle cx="378" cy="118" r="46" />
         </g>
       </svg>
     </span>
