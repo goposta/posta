@@ -45,6 +45,41 @@ func (r *TemplateRepository) Update(tmpl *models.Template) error {
 	return r.db.Omit(clause.Associations).Save(tmpl).Error
 }
 
+// ErrActiveVersionChanged means the active version no longer has the content hash the caller expected.
+var ErrActiveVersionChanged = errors.New("active version changed")
+
+// NoActiveVersionHash is the expected hash of a template that has no active version.
+const NoActiveVersionHash = "none"
+
+// ActivateVersion makes versionID active; a non-empty expectedHash must equal the current active version's content hash.
+func (r *TemplateRepository) ActivateVersion(templateID, versionID, editorID uint, expectedHash string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var tmpl models.Template
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id", "active_version_id").First(&tmpl, templateID).Error; err != nil {
+			return err
+		}
+		if expectedHash != "" {
+			current := NoActiveVersionHash
+			if tmpl.ActiveVersionID != nil {
+				var v models.TemplateVersion
+				// Same lock as refreshContentHash, so an edit to the active version cannot slip between check and switch.
+				if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id", "content_hash").First(&v, *tmpl.ActiveVersionID).Error; err != nil {
+					return err
+				}
+				current = v.ContentHash
+			}
+			if current != expectedHash {
+				return ErrActiveVersionChanged
+			}
+		}
+		return tx.Model(&models.Template{}).Where("id = ?", templateID).Updates(map[string]any{
+			"active_version_id": versionID,
+			"updated_at":        time.Now(),
+			"last_edited_by_id": editorID,
+		}).Error
+	})
+}
+
 func (r *TemplateRepository) Delete(id uint) error {
 	return r.db.Delete(&models.Template{}, id).Error
 }

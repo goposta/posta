@@ -27,6 +27,21 @@ A deploy tool can compute the hash of its local files, compare it with `active_c
 skip the template when they match. Then a sync that runs on every boot costs one request instead
 of one export per template.
 
+## Concurrent deploys
+
+When several replicas of an app sync templates as they start, two of them can read the same
+`active_content_hash`, build the same new version, and both activate it. To prevent that, activate
+with the hash you planned against:
+
+```
+POST /api/v1/workspaces/current/templates/{templateId}/activate/{versionId}?expected_active_hash=<active_content_hash>
+```
+
+Only the first replica succeeds. The others get `409 Conflict`; they delete the version they
+built, read the list again, and usually find that the template now matches. The `posta-tpl` Go
+package does all of this in `Sync`; the `posta-tpl push` command deletes its version and reports
+the conflict.
+
 ## What is hashed
 
 | Included                              | Not included                    |

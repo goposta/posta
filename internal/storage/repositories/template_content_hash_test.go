@@ -20,6 +20,7 @@
 package repositories
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/goposta/posta/internal/models"
@@ -115,5 +116,61 @@ func TestTemplateContentHashFollowsWrites(t *testing.T) {
 	}
 	if hashes[imported.ID] != detached {
 		t.Fatalf("imported hash %s, want %s", hashes[imported.ID], detached)
+	}
+}
+
+func TestActivateVersionGuard(t *testing.T) {
+	db := testDB(t)
+	if err := db.AutoMigrate(&models.Template{}, &models.TemplateVersion{}, &models.TemplateLocalization{}); err != nil {
+		t.Skipf("skipping: cannot migrate test schema: %v", err)
+	}
+	tx := db.Begin()
+	t.Cleanup(func() { tx.Rollback() })
+
+	userID := createUser(t, tx, "activate-guard@test.local")
+	templates := NewTemplateRepository(tx)
+	versions := NewTemplateVersionRepository(tx)
+	tmpl := &models.Template{UserID: userID, WorkspaceID: uintPtr(90102), Name: "activate-guard"}
+	if err := templates.Create(tmpl); err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	v1 := &models.TemplateVersion{TemplateID: tmpl.ID, Version: 1}
+	v2 := &models.TemplateVersion{TemplateID: tmpl.ID, Version: 2}
+	for _, v := range []*models.TemplateVersion{v1, v2} {
+		if err := versions.Create(v); err != nil {
+			t.Fatalf("create version: %v", err)
+		}
+	}
+	if err := NewTemplateLocalizationRepository(tx).Create(&models.TemplateLocalization{VersionID: v2.ID, Language: "en", SubjectTemplate: "Hi"}); err != nil {
+		t.Fatalf("create localization: %v", err)
+	}
+	v2hash := models.TemplateContentHash("", []models.TemplateLocalization{{Language: "en", SubjectTemplate: "Hi"}})
+
+	active := func() uint {
+		t.Helper()
+		got, err := templates.FindByID(tmpl.ID)
+		if err != nil || got.ActiveVersionID == nil {
+			t.Fatalf("find: %v, active %v", err, got)
+		}
+		return *got.ActiveVersionID
+	}
+
+	if err := templates.ActivateVersion(tmpl.ID, v1.ID, userID, v1.ContentHash); !errors.Is(err, ErrActiveVersionChanged) {
+		t.Fatalf("expected a hash with no active version: %v", err)
+	}
+	if err := templates.ActivateVersion(tmpl.ID, v1.ID, userID, NoActiveVersionHash); err != nil || active() != v1.ID {
+		t.Fatalf("activate with none: %v", err)
+	}
+	if err := templates.ActivateVersion(tmpl.ID, v2.ID, userID, NoActiveVersionHash); !errors.Is(err, ErrActiveVersionChanged) {
+		t.Fatalf("none with an active version: %v", err)
+	}
+	if err := templates.ActivateVersion(tmpl.ID, v2.ID, userID, v2hash); !errors.Is(err, ErrActiveVersionChanged) || active() != v1.ID {
+		t.Fatalf("stale hash: %v", err)
+	}
+	if err := templates.ActivateVersion(tmpl.ID, v2.ID, userID, v1.ContentHash); err != nil || active() != v2.ID {
+		t.Fatalf("matching hash: %v", err)
+	}
+	if err := templates.ActivateVersion(tmpl.ID, v1.ID, userID, ""); err != nil || active() != v1.ID {
+		t.Fatalf("unguarded: %v", err)
 	}
 }

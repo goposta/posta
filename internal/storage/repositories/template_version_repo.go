@@ -88,7 +88,7 @@ func (r *TemplateVersionRepository) Delete(id uint) error {
 // refreshContentHash recomputes a version's content_hash inside tx; the row lock orders concurrent edits so the last one sees every localization.
 func refreshContentHash(tx *gorm.DB, v *models.TemplateVersion) error {
 	var row models.TemplateVersion
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "style_sheet_id").First(&row, v.ID).Error
+	err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id", "style_sheet_id").First(&row, v.ID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
