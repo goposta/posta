@@ -33,11 +33,21 @@ func NewTemplateLocalizationRepository(db *gorm.DB) *TemplateLocalizationReposit
 }
 
 func (r *TemplateLocalizationRepository) Create(l *models.TemplateLocalization) error {
-	return r.db.Create(l).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(l).Error; err != nil {
+			return err
+		}
+		return refreshContentHashByID(tx, l.VersionID)
+	})
 }
 
 func (r *TemplateLocalizationRepository) Update(l *models.TemplateLocalization) error {
-	return r.db.Save(l).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(l).Error; err != nil {
+			return err
+		}
+		return refreshContentHashByID(tx, l.VersionID)
+	})
 }
 
 func (r *TemplateLocalizationRepository) FindByID(id uint) (*models.TemplateLocalization, error) {
@@ -67,5 +77,14 @@ func (r *TemplateLocalizationRepository) FindByVersionAndLanguage(versionID uint
 }
 
 func (r *TemplateLocalizationRepository) Delete(id uint) error {
-	return r.db.Delete(&models.TemplateLocalization{}, id).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var l models.TemplateLocalization
+		if err := tx.Select("id", "version_id").First(&l, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&models.TemplateLocalization{}, id).Error; err != nil {
+			return err
+		}
+		return refreshContentHashByID(tx, l.VersionID)
+	})
 }

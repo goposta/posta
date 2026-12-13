@@ -151,6 +151,7 @@ func exportTemplates(
 				Version:       v.Version,
 				SampleData:    v.SampleData,
 				IsActive:      isActive,
+				ContentHash:   v.ContentHash,
 				StyleSheet:    exportVersionStyleSheet(v.StyleSheet, false),
 				Localizations: exportLocs,
 			})

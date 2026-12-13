@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { StyleSheet, TemplateVersion } from "../../../api/types";
+import { useNotificationStore } from "../../../stores/notification";
 
-defineProps<{
+const props = defineProps<{
   versions: TemplateVersion[];
   stylesheets: StyleSheet[];
   selectedId: number | null;
@@ -19,6 +21,44 @@ const emit = defineEmits<{
 }>();
 
 const newStylesheetId = defineModel<number | null>("newStylesheetId", { default: null });
+
+const notify = useNotificationStore();
+
+const sameContentAs = computed(() => {
+  const byHash = new Map<string, TemplateVersion[]>();
+  for (const v of props.versions) {
+    if (!v.content_hash) continue;
+    byHash.set(v.content_hash, [...(byHash.get(v.content_hash) ?? []), v]);
+  }
+  const twins = new Map<number, number[]>();
+  for (const group of byHash.values()) {
+    if (group.length < 2) continue;
+    for (const v of group) {
+      twins.set(
+        v.id,
+        group.filter((o) => o.id !== v.id).map((o) => o.version).sort((a, b) => a - b),
+      );
+    }
+  }
+  return twins;
+});
+
+function shortHash(hash: string) {
+  return hash.slice(hash.indexOf(":") + 1, hash.indexOf(":") + 9);
+}
+
+function twinLabel(versions: number[]) {
+  return `Same content as ${versions.map((n) => `v${n}`).join(", ")}`;
+}
+
+async function copyHash(hash: string) {
+  try {
+    await navigator.clipboard.writeText(hash);
+    notify.success("Content hash copied.");
+  } catch {
+    notify.error("Could not copy to clipboard.");
+  }
+}
 
 function formatDate(value: string) {
   return new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -57,6 +97,7 @@ function formatDate(value: string) {
             <th>Version</th>
             <th>Stylesheet</th>
             <th>Languages</th>
+            <th>Content</th>
             <th>Created</th>
             <th></th>
           </tr>
@@ -83,6 +124,23 @@ function formatDate(value: string) {
               <span v-else class="muted">&mdash;</span>
             </td>
             <td>{{ v.localizations?.length || 0 }}</td>
+            <td>
+              <template v-if="v.content_hash">
+                <button
+                  type="button"
+                  class="hash"
+                  :title="`${v.content_hash}\nClick to copy`"
+                  :aria-label="`Copy content hash ${v.content_hash}`"
+                  @click.stop="copyHash(v.content_hash)"
+                >
+                  {{ shortHash(v.content_hash) }}
+                </button>
+                <span v-if="sameContentAs.get(v.id)" class="twin">
+                  {{ twinLabel(sameContentAs.get(v.id)!) }}
+                </span>
+              </template>
+              <span v-else class="muted">&mdash;</span>
+            </td>
             <td>{{ formatDate(v.created_at) }}</td>
             <td class="actions">
               <div v-if="canEdit" class="flex gap-2" @click.stop>
@@ -155,6 +213,30 @@ function formatDate(value: string) {
 }
 
 .muted {
+  color: var(--text-tertiary);
+}
+
+.hash {
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: copy;
+}
+
+.hash:hover,
+.hash:focus-visible {
+  border-color: var(--border-primary);
+  color: var(--text-primary);
+}
+
+.twin {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--text-tertiary);
 }
 

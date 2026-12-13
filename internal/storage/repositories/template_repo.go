@@ -189,6 +189,9 @@ func (r *TemplateRepository) CreateWithVersions(tmpl *models.Template, versions 
 					return err
 				}
 			}
+			if err := refreshContentHash(tx, v); err != nil {
+				return err
+			}
 		}
 
 		if activeID == nil {
@@ -233,6 +236,30 @@ func (r *TemplateRepository) LanguagesForActiveVersions(templateIDs []uint) (map
 
 	for _, row := range rows {
 		out[row.TemplateID] = append(out[row.TemplateID], row.Language)
+	}
+	return out, nil
+}
+
+// ActiveContentHashes maps each template to its active version's content_hash; templates without an active version are absent.
+func (r *TemplateRepository) ActiveContentHashes(templateIDs []uint) (map[uint]string, error) {
+	out := make(map[uint]string, len(templateIDs))
+	if len(templateIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		TemplateID  uint
+		ContentHash string
+	}
+	err := r.db.Table("templates t").
+		Select("t.id as template_id, v.content_hash").
+		Joins("JOIN template_versions v ON v.id = t.active_version_id").
+		Where("t.id IN ?", templateIDs).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.TemplateID] = row.ContentHash
 	}
 	return out, nil
 }
