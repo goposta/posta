@@ -35,6 +35,10 @@ resource:
 | [Java](/docs/sdks/java) | `com.github.goposta:posta-java` | Java 11+ |
 | [.NET](/docs/sdks/dotnet) | `Posta` | .NET 10+ |
 
+To keep templates in a folder and in git and sync them from CI, use
+[posta-tpl](/docs/templates/templates-as-code), a command-line tool and Go package built on the
+same API.
+
 ## Credentials
 
 Most machine-facing endpoints authenticate with an API key. Account-level

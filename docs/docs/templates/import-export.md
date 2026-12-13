@@ -8,6 +8,11 @@ description: Move templates between environments
 
 Export templates as JSON and import them into other Posta instances. This is useful for migrating templates between staging and production environments.
 
+:::tip
+To keep templates in git and deploy them to each environment from CI, use
+[posta-tpl](/docs/templates/templates-as-code) instead.
+:::
+
 ## Export a Template
 
 ```
