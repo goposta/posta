@@ -185,6 +185,7 @@ type InboundWebhookAttachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type"`
 	Content     string `json:"content" doc:"Base64-encoded content"`
+	ContentID   string `json:"content_id,omitempty" doc:"Content-ID of an inline part, with or without angle brackets"`
 }
 
 type InboundWebhookRequest struct {
@@ -243,6 +244,7 @@ func (h *InboundHandler) Receive(c *okapi.Context, req *InboundWebhookRequest) e
 			ContentType: a.ContentType,
 			Content:     decoded,
 			Size:        int64(len(decoded)),
+			ContentID:   models.NormalizeContentID(a.ContentID),
 		})
 	}
 

@@ -77,6 +77,7 @@ type Attachment struct {
 	Filename    string `json:"filename"`
 	Content     string `json:"content,omitempty"`
 	ContentType string `json:"content_type"`
+	ContentID   string `json:"content_id,omitempty" doc:"Optional Content-ID, with or without angle brackets. Sends the attachment inline so the HTML body can show it with <img src=\"cid:ID\">. Printable ASCII without spaces or angle brackets, up to 255 characters, unique within the message. Ignored when the email has no HTML body."`
 	// StorageKey, when set, means the bytes live in blob storage and Content may be empty.
 	StorageKey string `json:"storage_key,omitempty"`
 }

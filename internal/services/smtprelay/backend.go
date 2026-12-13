@@ -177,14 +177,7 @@ func (s *session) Data(r io.Reader) error {
 		return &smtp.SMTPError{Code: 554, EnhancedCode: smtp.EnhancedCode{5, 6, 0}, Message: "malformed message"}
 	}
 
-	attachments := make([]models.Attachment, 0, len(parsed.Attachments))
-	for _, a := range parsed.Attachments {
-		attachments = append(attachments, models.Attachment{
-			Filename:    a.Filename,
-			ContentType: a.ContentType,
-			Content:     base64.StdEncoding.EncodeToString(a.Content),
-		})
-	}
+	attachments := relayAttachments(parsed.Attachments)
 
 	req := &email.SendRequest{
 		From:        s.from,
@@ -217,4 +210,25 @@ func mapSendError(err error, remote string) error {
 		logger.Error("smtp relay: send failed", "remote", remote, "error", err)
 		return &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 3, 0}, Message: "temporary failure"}
 	}
+}
+
+// relayAttachments keeps a part's Content-ID only when it is valid and unique: submitted mail is not ours to reject over one.
+func relayAttachments(parsed []inbound.ParsedAttachment) []models.Attachment {
+	attachments := make([]models.Attachment, 0, len(parsed))
+	seenCID := map[string]bool{}
+	for _, a := range parsed {
+		cid := a.ContentID
+		if models.CheckContentID(cid) != nil || seenCID[cid] {
+			cid = ""
+		} else {
+			seenCID[cid] = true
+		}
+		attachments = append(attachments, models.Attachment{
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+			Content:     base64.StdEncoding.EncodeToString(a.Content),
+			ContentID:   cid,
+		})
+	}
+	return attachments
 }

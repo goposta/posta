@@ -470,75 +470,119 @@ func buildMessage(from string, to []string, subject, htmlBody, textBody string, 
 		fmt.Fprintf(&b, "%s: %s\r\n", key, value)
 	}
 
-	hasAttachments := len(attachments) > 0
-
-	if hasAttachments {
-		mixedBoundary := newBoundary()
-		altBoundary := newBoundary()
-
-		fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", mixedBoundary)
-
-		fmt.Fprintf(&b, "--%s\r\n", mixedBoundary)
-
-		if htmlBody != "" && textBody != "" {
-			fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", altBoundary)
-			fmt.Fprintf(&b, "--%s\r\n", altBoundary)
-			writeTextPart(&b, contentTypeTextPlain, textBody)
-			fmt.Fprintf(&b, "\r\n--%s\r\n", altBoundary)
-			writeTextPart(&b, contentTypeTextHTML, htmlBody)
-			fmt.Fprintf(&b, "\r\n--%s--\r\n", altBoundary)
-		} else if htmlBody != "" {
-			writeTextPart(&b, contentTypeTextHTML, htmlBody)
+	var inline, regular []models.Attachment
+	for _, att := range attachments {
+		// Without an HTML body nothing can reference cid:, and an unchecked ID must never reach a header.
+		if att.ContentID != "" && htmlBody != "" && models.CheckContentID(att.ContentID) == nil {
+			inline = append(inline, att)
 		} else {
-			writeTextPart(&b, contentTypeTextPlain, textBody)
+			regular = append(regular, att)
 		}
+	}
 
-		for _, att := range attachments {
+	if len(regular) > 0 {
+		mixedBoundary := newBoundary()
+		fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", mixedBoundary)
+		fmt.Fprintf(&b, "--%s\r\n", mixedBoundary)
+		writeRelated(&b, htmlBody, textBody, inline)
+		for _, att := range regular {
 			fmt.Fprintf(&b, "\r\n--%s\r\n", mixedBoundary)
-			contentType := att.ContentType
-			if contentType == "" {
-				contentType = "application/octet-stream"
-			}
-			fmt.Fprintf(&b, "Content-Type: %s\r\n", mime.FormatMediaType(contentType, map[string]string{"name": att.Filename}))
-			b.WriteString("Content-Transfer-Encoding: base64\r\n")
-			fmt.Fprintf(&b, "Content-Disposition: %s\r\n\r\n", mime.FormatMediaType("attachment", map[string]string{"filename": att.Filename}))
-
-			// Content is already base64-encoded from the API request
-			content := att.Content
-			for len(content) > 76 {
-				b.WriteString(content[:76])
-				b.WriteString("\r\n")
-				content = content[76:]
-			}
-			if len(content) > 0 {
-				b.WriteString(content)
-			}
+			writeAttachmentPart(&b, att, false)
 		}
 		fmt.Fprintf(&b, "\r\n--%s--\r\n", mixedBoundary)
 	} else {
-		altBoundary := newBoundary()
-		if htmlBody != "" && textBody != "" {
-			fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", altBoundary)
-			fmt.Fprintf(&b, "--%s\r\n", altBoundary)
-			writeTextPart(&b, contentTypeTextPlain, textBody)
-			fmt.Fprintf(&b, "\r\n--%s\r\n", altBoundary)
-			writeTextPart(&b, contentTypeTextHTML, htmlBody)
-			fmt.Fprintf(&b, "\r\n--%s--\r\n", altBoundary)
-		} else if htmlBody != "" {
-			writeTextPart(&b, contentTypeTextHTML, htmlBody)
-		} else {
-			writeTextPart(&b, contentTypeTextPlain, textBody)
-		}
+		writeRelated(&b, htmlBody, textBody, inline)
 	}
 
 	return []byte(b.String())
 }
 
+// writeRelated wraps the body and its inline parts in multipart/related, or writes the body alone when there are none.
+func writeRelated(b *strings.Builder, htmlBody, textBody string, inline []models.Attachment) {
+	if len(inline) == 0 {
+		writeBody(b, htmlBody, textBody)
+		return
+	}
+	relBoundary := newBoundary()
+	rootType := contentTypeTextHTML
+	if textBody != "" {
+		rootType = "multipart/alternative"
+	}
+	fmt.Fprintf(b, "Content-Type: multipart/related; boundary=\"%s\"; type=\"%s\"\r\n\r\n", relBoundary, rootType)
+	fmt.Fprintf(b, "--%s\r\n", relBoundary)
+	writeBody(b, htmlBody, textBody)
+	for _, att := range inline {
+		fmt.Fprintf(b, "\r\n--%s\r\n", relBoundary)
+		writeAttachmentPart(b, att, true)
+	}
+	fmt.Fprintf(b, "\r\n--%s--\r\n", relBoundary)
+}
+
+func writeBody(b *strings.Builder, htmlBody, textBody string) {
+	switch {
+	case htmlBody != "" && textBody != "":
+		altBoundary := newBoundary()
+		fmt.Fprintf(b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", altBoundary)
+		fmt.Fprintf(b, "--%s\r\n", altBoundary)
+		writeTextPart(b, contentTypeTextPlain, textBody)
+		fmt.Fprintf(b, "\r\n--%s\r\n", altBoundary)
+		writeTextPart(b, contentTypeTextHTML, htmlBody)
+		fmt.Fprintf(b, "\r\n--%s--\r\n", altBoundary)
+	case htmlBody != "":
+		writeTextPart(b, contentTypeTextHTML, htmlBody)
+	default:
+		writeTextPart(b, contentTypeTextPlain, textBody)
+	}
+}
+
+func writeAttachmentPart(b *strings.Builder, att models.Attachment, inline bool) {
+	contentType := att.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	fmt.Fprintf(b, "Content-Type: %s\r\n", mime.FormatMediaType(contentType, map[string]string{"name": att.Filename}))
+	b.WriteString("Content-Transfer-Encoding: base64\r\n")
+	disposition := "attachment"
+	if inline {
+		disposition = "inline"
+		fmt.Fprintf(b, "Content-ID: <%s>\r\n", att.ContentID)
+	}
+	fmt.Fprintf(b, "Content-Disposition: %s\r\n\r\n", mime.FormatMediaType(disposition, map[string]string{"filename": att.Filename}))
+
+	// Content is already base64-encoded from the API request
+	content := att.Content
+	for len(content) > 76 {
+		b.WriteString(content[:76])
+		b.WriteString("\r\n")
+		content = content[76:]
+	}
+	if len(content) > 0 {
+		b.WriteString(content)
+	}
+}
+
+// normalizeContentIDs strips angle brackets in place, so IDs are stored and compared bare.
+func normalizeContentIDs(attachments []models.Attachment) {
+	for i := range attachments {
+		attachments[i].ContentID = models.NormalizeContentID(attachments[i].ContentID)
+	}
+}
+
 func ValidateAttachments(attachments []models.Attachment, maxAttachmentSize, maxTotalSize int64) error {
 	var totalSize int64
+	seen := map[string]bool{}
 	for _, att := range attachments {
 		if att.Filename == "" {
 			return fmt.Errorf("attachment filename is required")
+		}
+		if att.ContentID != "" {
+			if err := models.CheckContentID(att.ContentID); err != nil {
+				return fmt.Errorf("attachment %q: %w", att.Filename, err)
+			}
+			if seen[att.ContentID] {
+				return fmt.Errorf("attachment %q: content_id %q is used by another attachment", att.Filename, att.ContentID)
+			}
+			seen[att.ContentID] = true
 		}
 		decoded, err := base64.StdEncoding.DecodeString(att.Content)
 		if err != nil {
