@@ -155,6 +155,7 @@ replies to the sender. There is no auto-responder.
 * Variable substitution and stylesheet inlining
 * System variables for web view and one-click unsubscribe links
 * Import/export, HTML file import, and desktop/mobile preview
+* Templates as code: keep them in git and sync them from CI with [postatpl](#templates-as-code)
 
 ### Campaigns
 
@@ -506,6 +507,33 @@ func main() {
     fmt.Printf("Email sent: id=%s status=%s\n", resp.ID, resp.Status)
 }
 ```
+
+---
+
+## Templates as Code
+
+Keep your email templates in a folder next to your code, review changes in pull requests, and
+deploy them from CI with [postatpl](https://github.com/goposta/postatpl). It compares the folder
+with a workspace and pushes only what changed: a new version for each changed template, so
+earlier versions stay available for rollback.
+
+```
+templates/
+  stylesheets/brand.css
+  welcome-email/
+    template.yaml
+    en.html          # subject in front matter
+    fr.html
+```
+
+```shell
+postatpl plan --exit-code   # on pull requests: fails when the workspace differs
+postatpl push               # on main
+```
+
+It is also a Docker image (`goposta/postatpl`) and a Go package that can sync templates
+embedded in your binary when the app starts.
+See [Templates as Code](https://docs.goposta.dev/docs/templates/templates-as-code) in the docs.
 
 ---
 
