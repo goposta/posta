@@ -39,7 +39,7 @@ POST /api/v1/workspaces/current/templates/{templateId}/activate/{versionId}?expe
 
 Only the first replica succeeds. The others get `409 Conflict`; they delete the version they
 built, read the list again, and usually find that the template now matches. The
-[posta-tpl](/docs/templates/templates-as-code) Go package does all of this in `Sync`; the `posta-tpl push` command deletes its version and reports
+[postatpl](/docs/templates/templates-as-code) Go package does all of this in `Sync`; the `postatpl push` command deletes its version and reports
 the conflict.
 
 ## What is hashed
