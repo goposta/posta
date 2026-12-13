@@ -167,7 +167,7 @@ const updatedLabel = computed(() => {
 });
 
 const hasData = computed(
-  () => (dash.value?.delivery_rate_trends.length ?? 0) > 0 || statusRows.value.length > 0
+  () => (dash.value?.delivery_rate_trends?.length ?? 0) > 0 || statusRows.value.length > 0
 );
 
 async function load(showSpinner: boolean, withOptions = true) {
@@ -211,9 +211,9 @@ async function loadBreakdowns() {
     analyticsApi.breakdown("domain", from.value, to.value, filter.value),
     smtpApi.statsRange(from.value, to.value),
   ]);
-  byTemplate.value = tpl.status === "fulfilled" ? tpl.value.data.data.rows : [];
-  byDomain.value = dom.status === "fulfilled" ? dom.value.data.data.rows : [];
-  smtpStats.value = st.status === "fulfilled" ? st.value.data.data : [];
+  byTemplate.value = tpl.status === "fulfilled" ? tpl.value.data.data.rows ?? [] : [];
+  byDomain.value = dom.status === "fulfilled" ? dom.value.data.data.rows ?? [] : [];
+  smtpStats.value = st.status === "fulfilled" ? st.value.data.data ?? [] : [];
 }
 
 // Unfiltered on purpose: choosing a template must not hide the other templates from its own menu.
@@ -224,10 +224,10 @@ async function loadOptions() {
     smtpApi.list(0, 100),
   ]);
   templateOptions.value =
-    tpl.status === "fulfilled" ? tpl.value.data.data.rows.filter((r) => r.key).map((r) => ({ value: r.key, label: r.key })) : [];
+    tpl.status === "fulfilled" ? (tpl.value.data.data.rows ?? []).filter((r) => r.key).map((r) => ({ value: r.key, label: r.key })) : [];
   senderOptions.value =
-    snd.status === "fulfilled" ? snd.value.data.data.rows.filter((r) => r.key).map((r) => ({ value: r.key, label: r.key })) : [];
-  smtpServers.value = list.status === "fulfilled" ? list.value.data.data : [];
+    snd.status === "fulfilled" ? (snd.value.data.data.rows ?? []).filter((r) => r.key).map((r) => ({ value: r.key, label: r.key })) : [];
+  smtpServers.value = list.status === "fulfilled" ? list.value.data.data ?? [] : [];
 }
 
 function setFilter(key: (typeof FILTER_KEYS)[number], values: string[]) {

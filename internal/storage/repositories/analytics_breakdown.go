@@ -64,7 +64,7 @@ func (r *AnalyticsRepository) WorkspaceBreakdown(workspaceID uint, from, to time
 	default:
 		return nil, ErrUnknownBreakdown
 	}
-	var rows []BreakdownRow
+	rows := []BreakdownRow{}
 	err := f.onEmails(r.db.Table("emails")).
 		Select(key+` AS key,
 			COUNT(*) FILTER (WHERE status = 'sent') AS sent,

@@ -457,7 +457,7 @@ export interface BreakdownRow {
 
 export interface BreakdownResponse {
   by: 'template' | 'domain' | 'sender'
-  rows: BreakdownRow[]
+  rows: BreakdownRow[] | null
 }
 
 export type FailureKind = 'rejected' | 'temporary' | 'server' | 'setup' | 'other'
