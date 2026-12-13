@@ -475,11 +475,13 @@ func (r *Router) workspaceResourceRoutes() []okapi.RouteDefinition {
 			Group:    opsGroup,
 			Tags:     []string{tagTemplateVersions},
 			Summary:  "Activate template version",
+			Request:  &handlers.ActivateVersionRequest{},
 			Response: &dto.Response[models.Template]{},
 			Options: []okapi.RouteOption{
 				okapi.DocPathParam("id", "integer", "Template ID"),
 				okapi.DocPathParam("versionId", "integer", "Version ID"),
 				okapi.DocResponse(404, &dto.ErrorResponseBody{}),
+				okapi.DocResponse(409, &dto.ErrorResponseBody{}),
 			},
 		},
 		{

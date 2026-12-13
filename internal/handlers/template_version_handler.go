@@ -20,7 +20,7 @@
 package handlers
 
 import (
-	"time"
+	"errors"
 
 	"github.com/goposta/posta/internal/models"
 	"github.com/goposta/posta/internal/storage/repositories"
@@ -50,8 +50,9 @@ type UpdateVersionRequest struct {
 	} `json:"body"`
 }
 type ActivateVersionRequest struct {
-	TemplateID int `param:"id"`
-	VersionID  int `param:"versionId"`
+	TemplateID         int    `param:"id" doc:"Template ID"`
+	VersionID          int    `param:"versionId" doc:"Version ID"`
+	ExpectedActiveHash string `query:"expected_active_hash" doc:"Activate only if the active version still has this content_hash (\"none\": only if no version is active); 409 otherwise"`
 }
 type DeleteVersionRequest struct {
 	TemplateID int `param:"id"`
@@ -173,14 +174,11 @@ func (h *TemplateVersionHandler) Activate(c *okapi.Context, req *ActivateVersion
 		return c.AbortNotFound("version not found")
 	}
 
-	vID := v.ID
-	tmpl.ActiveVersionID = &vID
-	now := time.Now()
-	tmpl.UpdatedAt = &now
-	editorID := getScope(c).UserID
-	tmpl.LastEditedByID = &editorID
-
-	if err := h.templateRepo.Update(tmpl); err != nil {
+	err = h.templateRepo.ActivateVersion(tmpl.ID, v.ID, getScope(c).UserID, req.ExpectedActiveHash)
+	if errors.Is(err, repositories.ErrActiveVersionChanged) {
+		return c.AbortConflict("the active version changed since expected_active_hash was read")
+	}
+	if err != nil {
 		return c.AbortInternalServerError("failed to activate version")
 	}
 

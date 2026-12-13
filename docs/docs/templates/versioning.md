@@ -66,6 +66,16 @@ POST /api/v1/workspaces/current/templates/{templateId}/activate/{versionId}
 
 The response includes the updated template with the new `active_version_id`.
 
+To activate only if nobody changed the template since you read it, pass the
+[content hash](/docs/templates/content-hash) of the active version you read:
+
+```
+POST /api/v1/workspaces/current/templates/{templateId}/activate/{versionId}?expected_active_hash=v1:2dcf...
+```
+
+Use `expected_active_hash=none` when the template had no active version. If the active version
+has changed, Posta answers `409 Conflict` and leaves the active version as it is.
+
 ## Delete a Version
 
 ```
