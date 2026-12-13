@@ -187,7 +187,7 @@ export interface Template {
   active_version_id?: number | null
   description: string
   active_version?: TemplateVersion | null
-  sample_data: string
+  sample_data: string | null
   last_edited_by_id?: number | null
   created_by?: ActorRef | null
   last_edited_by?: ActorRef | null
@@ -198,7 +198,7 @@ export interface Template {
 export interface TemplateInput {
   name?: string
   display_name?: string
-  sample_data?: string
+  sample_data?: string | null
   default_language?: string
   description?: string
 }
@@ -215,7 +215,7 @@ export interface TemplateExportLocalization {
 
 export interface TemplateExportVersion {
   version: number
-  sample_data: string
+  sample_data: string | null
   is_active: boolean
   stylesheet?: ExportStyleSheet | null
   localizations: TemplateExportLocalization[]
@@ -227,7 +227,7 @@ export interface TemplateExport {
   name: string
   description: string
   default_language: string
-  sample_data: string
+  sample_data: string | null
   versions: TemplateExportVersion[]
 }
 
@@ -256,13 +256,13 @@ export interface TemplateVersion {
   stylesheet_id?: number | null
   stylesheet?: StyleSheet | null
   localizations?: TemplateLocalization[] | null
-  sample_data: string
+  sample_data: string | null
   created_at: string
 }
 
 export interface TemplateVersionInput {
   stylesheet_id?: number | null
-  sample_data?: string
+  sample_data?: string | null
 }
 
 export interface TemplateLocalization {

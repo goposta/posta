@@ -15,6 +15,15 @@ import type {
   SendTestResponse,
 } from './types'
 
+/** Blank or null sample data is sent as {}, since the server stores the value exactly as given. */
+export function normalizeSampleData(value?: string | null): string {
+  return value?.trim() ? value : '{}'
+}
+
+function withSampleData<T extends { sample_data?: string | null }>(data: T): T {
+  return 'sample_data' in data ? { ...data, sample_data: normalizeSampleData(data.sample_data) } : data
+}
+
 export const templatesApi = {
   list(page = 0, size = 20, search = '') {
     return api.get<PaginatedResponse<TemplateListItem>>('/workspaces/current/templates', { params: { page, size, search } })
@@ -23,10 +32,10 @@ export const templatesApi = {
     return api.get<ApiResponse<Template>>(`/workspaces/current/templates/${id}`)
   },
   create(data: TemplateInput) {
-    return api.post<ApiResponse<Template>>('/workspaces/current/templates', data)
+    return api.post<ApiResponse<Template>>('/workspaces/current/templates', withSampleData(data))
   },
   update(id: number, data: Partial<TemplateInput>) {
-    return api.put<ApiResponse<Template>>(`/workspaces/current/templates/${id}`, data)
+    return api.put<ApiResponse<Template>>(`/workspaces/current/templates/${id}`, withSampleData(data))
   },
   delete(id: number) {
     return api.delete(`/workspaces/current/templates/${id}`)
@@ -36,7 +45,7 @@ export const templatesApi = {
     return api.get<ApiResponse<TemplateVersion[]>>(`/workspaces/current/templates/${templateId}/versions`)
   },
   createVersion(templateId: number, data: TemplateVersionInput) {
-    return api.post<ApiResponse<TemplateVersion>>(`/workspaces/current/templates/${templateId}/versions`, data)
+    return api.post<ApiResponse<TemplateVersion>>(`/workspaces/current/templates/${templateId}/versions`, withSampleData(data))
   },
   updateVersion(templateId: number, versionId: number, data: Partial<TemplateVersionInput>) {
     return api.put<ApiResponse<TemplateVersion>>(`/workspaces/current/templates/${templateId}/versions/${versionId}`, data)
