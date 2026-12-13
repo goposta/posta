@@ -27,6 +27,7 @@ type TemplateVersion struct {
 	Version      int       `json:"version" gorm:"not null"`
 	StyleSheetID *uint     `json:"stylesheet_id,omitempty" gorm:"index"`
 	SampleData   string    `json:"sample_data"`
+	ContentHash  string    `json:"content_hash" gorm:"size:80;not null;default:''" doc:"Fingerprint of the stylesheet name and localizations; equal hashes mean equal content"`
 	CreatedAt    time.Time `json:"created_at"`
 
 	StyleSheet    *StyleSheet            `json:"stylesheet,omitempty" gorm:"foreignKey:StyleSheetID;constraint:OnDelete:SET NULL"`

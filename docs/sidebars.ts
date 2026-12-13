@@ -44,6 +44,7 @@ const sidebars: SidebarsConfig = {
         'templates/preview-and-test',
         'templates/import-export',
         'templates/system-variables',
+        'templates/content-hash',
       ],
     },
     {

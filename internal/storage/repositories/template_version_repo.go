@@ -20,8 +20,11 @@
 package repositories
 
 import (
+	"errors"
+
 	"github.com/goposta/posta/internal/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type TemplateVersionRepository struct {
@@ -33,7 +36,12 @@ func NewTemplateVersionRepository(db *gorm.DB) *TemplateVersionRepository {
 }
 
 func (r *TemplateVersionRepository) Create(v *models.TemplateVersion) error {
-	return r.db.Create(v).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(v).Error; err != nil {
+			return err
+		}
+		return refreshContentHash(tx, v)
+	})
 }
 
 func (r *TemplateVersionRepository) FindByID(id uint) (*models.TemplateVersion, error) {
@@ -65,9 +73,47 @@ func (r *TemplateVersionRepository) NextVersion(templateID uint) (int, error) {
 }
 
 func (r *TemplateVersionRepository) Update(v *models.TemplateVersion) error {
-	return r.db.Save(v).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(v).Error; err != nil {
+			return err
+		}
+		return refreshContentHash(tx, v)
+	})
 }
 
 func (r *TemplateVersionRepository) Delete(id uint) error {
 	return r.db.Delete(&models.TemplateVersion{}, id).Error
+}
+
+// refreshContentHash recomputes a version's content_hash inside tx; the row lock orders concurrent edits so the last one sees every localization.
+func refreshContentHash(tx *gorm.DB, v *models.TemplateVersion) error {
+	var row models.TemplateVersion
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "style_sheet_id").First(&row, v.ID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var sheet string
+	if row.StyleSheetID != nil {
+		var names []string
+		if err := tx.Model(&models.StyleSheet{}).Where("id = ?", *row.StyleSheetID).Pluck("name", &names).Error; err != nil {
+			return err
+		}
+		if len(names) > 0 {
+			sheet = names[0]
+		}
+	}
+	var locs []models.TemplateLocalization
+	if err := tx.Select("language", "subject_template", "html_template", "text_template").
+		Where("version_id = ?", v.ID).Find(&locs).Error; err != nil {
+		return err
+	}
+	v.ContentHash = models.TemplateContentHash(sheet, locs)
+	return tx.Model(&models.TemplateVersion{}).Where("id = ?", v.ID).UpdateColumn("content_hash", v.ContentHash).Error
+}
+
+func refreshContentHashByID(tx *gorm.DB, versionID uint) error {
+	return refreshContentHash(tx, &models.TemplateVersion{ID: versionID})
 }

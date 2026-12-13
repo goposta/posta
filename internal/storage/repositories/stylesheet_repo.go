@@ -41,8 +41,28 @@ func (r *StyleSheetRepository) Update(ss *models.StyleSheet) error {
 	return r.db.Save(ss).Error
 }
 
+// Delete detaches the stylesheet from its versions first, since their content hash includes its name.
 func (r *StyleSheetRepository) Delete(id uint) error {
-	return r.db.Delete(&models.StyleSheet{}, id).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var versionIDs []uint
+		if err := tx.Model(&models.TemplateVersion{}).Where("style_sheet_id = ?", id).Pluck("id", &versionIDs).Error; err != nil {
+			return err
+		}
+		if len(versionIDs) > 0 {
+			if err := tx.Model(&models.TemplateVersion{}).Where("id IN ?", versionIDs).Update("style_sheet_id", nil).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Delete(&models.StyleSheet{}, id).Error; err != nil {
+			return err
+		}
+		for _, vid := range versionIDs {
+			if err := refreshContentHashByID(tx, vid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (r *StyleSheetRepository) FindByID(id uint) (*models.StyleSheet, error) {

@@ -128,4 +128,4 @@ resp, err := client.SendEmail(&posta.SendEmailRequest{
 </TabItem>
 </Tabs>
 
-The SDKs do not expose `content_id` yet. To send inline images, call the HTTP API as shown in [Inline Images](#inline-images-content-id).
+In the SDKs, set `ContentID` (Go), `content_id` (Node, PHP, Python) or `contentId(...)` (Java) on the attachment.

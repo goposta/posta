@@ -182,7 +182,8 @@ func (h *TemplateHandler) Update(c *okapi.Context, req *UpdateTemplateRequest) e
 
 type TemplateListItem struct {
 	models.Template
-	Languages []string `json:"languages"`
+	Languages         []string `json:"languages"`
+	ActiveContentHash string   `json:"active_content_hash,omitempty" doc:"content_hash of the active version: compare it with a local hash to skip unchanged templates without exporting them"`
 }
 
 func (h *TemplateHandler) List(c *okapi.Context, req *ListTemplatesRequest) error {
@@ -202,6 +203,10 @@ func (h *TemplateHandler) List(c *okapi.Context, req *ListTemplatesRequest) erro
 	if err != nil {
 		return c.AbortInternalServerError("failed to list templates")
 	}
+	hashes, err := h.repo.ActiveContentHashes(ids)
+	if err != nil {
+		return c.AbortInternalServerError("failed to list templates")
+	}
 
 	items := make([]TemplateListItem, 0, len(templates))
 	for i := range templates {
@@ -209,7 +214,7 @@ func (h *TemplateHandler) List(c *okapi.Context, req *ListTemplatesRequest) erro
 		if langs == nil {
 			langs = []string{}
 		}
-		items = append(items, TemplateListItem{Template: templates[i], Languages: langs})
+		items = append(items, TemplateListItem{Template: templates[i], Languages: langs, ActiveContentHash: hashes[templates[i].ID]})
 	}
 
 	return paginated(c, items, total, page, size)
@@ -311,6 +316,7 @@ type ExportVersion struct {
 	Version       int                  `json:"version"`
 	SampleData    string               `json:"sample_data"`
 	IsActive      bool                 `json:"is_active"`
+	ContentHash   string               `json:"content_hash,omitempty" doc:"Ignored on import, where it is recomputed"`
 	StyleSheet    *ExportStyleSheet    `json:"stylesheet,omitempty"`
 	Localizations []ExportLocalization `json:"localizations"`
 }
@@ -364,6 +370,7 @@ func (h *TemplateHandler) Export(c *okapi.Context, req *ExportTemplateRequest) e
 			Version:       v.Version,
 			SampleData:    v.SampleData,
 			IsActive:      isActive,
+			ContentHash:   v.ContentHash,
 			StyleSheet:    exportVersionStyleSheet(v.StyleSheet, true),
 			Localizations: exportLocs,
 		})
