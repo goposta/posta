@@ -33,6 +33,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
+
+	"github.com/goposta/posta/internal/models"
 )
 
 const contentTypeTextPlain = "text/plain"
@@ -42,6 +44,7 @@ type ParsedAttachment struct {
 	ContentType string
 	Content     []byte
 	Size        int64
+	ContentID   string
 }
 
 // ParsedEmail is shared by the SMTP path (ParseRawEmail) and the webhook path (NewParsedFromFields).
@@ -147,7 +150,10 @@ func walkMultipart(r io.Reader, boundary string, _ string, p *ParsedEmail) error
 		}
 
 		disposition, dispParams, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		isAttachment := disposition == "attachment" || dispParams["filename"] != "" || partParams["name"] != ""
+		contentID := models.NormalizeContentID(part.Header.Get("Content-ID"))
+		isAttachment := disposition == "attachment" || dispParams["filename"] != "" || partParams["name"] != "" ||
+			// Inline images often carry neither name, and assignBody keeps only text, so they would be dropped.
+			(!strings.HasPrefix(partMedia, "text/") && !strings.HasPrefix(partMedia, "multipart/") && (contentID != "" || disposition == "inline"))
 
 		if strings.HasPrefix(partMedia, "multipart/") {
 			nestedBoundary := partParams["boundary"]
@@ -177,11 +183,15 @@ func walkMultipart(r io.Reader, boundary string, _ string, p *ParsedEmail) error
 			if filename == "" {
 				filename = decodeHeaderValue(partParams["name"])
 			}
+			if filename == "" {
+				filename = generatedFilename(len(p.Attachments)+1, partMedia)
+			}
 			p.Attachments = append(p.Attachments, ParsedAttachment{
 				Filename:    filename,
 				ContentType: partMedia,
 				Content:     decoded,
 				Size:        int64(len(decoded)),
+				ContentID:   contentID,
 			})
 			continue
 		}
@@ -193,6 +203,22 @@ func walkMultipart(r io.Reader, boundary string, _ string, p *ParsedEmail) error
 		}
 		assignBody(p, partMedia, body)
 	}
+}
+
+// generatedFilename names an attachment that arrived without one, since sending requires a filename.
+func generatedFilename(n int, mediaType string) string {
+	ext := ".bin"
+	if exts, _ := mime.ExtensionsByType(mediaType); len(exts) > 0 {
+		ext = exts[0]
+		// The list is sorted, so prefer the familiar extension (".jpg" over ".jfif").
+		_, sub, _ := strings.Cut(mediaType, "/")
+		for _, e := range exts {
+			if e == "."+sub || e == ".jpg" {
+				ext = e
+			}
+		}
+	}
+	return fmt.Sprintf("attachment-%d%s", n, ext)
 }
 
 func assignBody(p *ParsedEmail, mediaType, body string) {

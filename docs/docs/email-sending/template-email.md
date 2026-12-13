@@ -48,6 +48,10 @@ Templates use `{{variable_name}}` syntax for variable substitution. The `templat
 }
 ```
 
+## Attachments and Inline Images
+
+Template sends accept the same `attachments` array as [single emails](./attachments.md). Give an attachment a `content_id` to show it inline: a template's HTML can then reference it as `<img src="cid:logo">`.
+
 ## Language Fallback
 
 When a `language` is specified:

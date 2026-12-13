@@ -176,6 +176,7 @@ func (s *Service) uploadAttachments(ctx context.Context, emailUUID string, attac
 		result[i] = models.Attachment{
 			Filename:    att.Filename,
 			ContentType: att.ContentType,
+			ContentID:   att.ContentID,
 			StorageKey:  key,
 		}
 	}
@@ -276,7 +277,7 @@ type SendRequest struct {
 	Subject     string              `json:"subject" required:"true"`
 	HTML        string              `json:"html"`
 	Text        string              `json:"text"`
-	Attachments []models.Attachment `json:"attachments,omitempty" doc:"Optional file attachments. Each must include filename, content_type, and base64-encoded content. Subject to per-attachment and total size limits set by your plan."`
+	Attachments []models.Attachment `json:"attachments,omitempty" doc:"Optional file attachments. Each must include filename, content_type, and base64-encoded content; set content_id to show one inline in the HTML body as cid:ID. Subject to per-attachment and total size limits set by your plan."`
 	Headers     map[string]string   `json:"headers,omitempty"`
 	// SystemHeaders are never accepted from API callers and apply whether or not custom headers are allowed.
 	SystemHeaders map[string]string `json:"-"`
@@ -345,7 +346,7 @@ type SendTemplateRequest struct {
 	From         string              `json:"from" doc:"Sender address. Accepts a plain address (hello@example.com) or RFC 5322 display-name format (Acme <hello@example.com>)."`
 	To           []string            `json:"to" required:"true" minItems:"1" doc:"Recipient addresses. Each accepts a plain address or RFC 5322 display-name format (e.g. Jonas <jonas@example.com>)."`
 	TemplateData map[string]any      `json:"template_data" doc:"Variables substituted into the template's {{ var_name }} placeholders. Reserved posta_* variables (e.g. posta_unsubscribe_url, posta_web_view_url) are injected automatically."`
-	Attachments  []models.Attachment `json:"attachments,omitempty" doc:"Optional file attachments. Each must include filename, content_type, and base64-encoded content. Subject to per-attachment and total size limits set by your plan."`
+	Attachments  []models.Attachment `json:"attachments,omitempty" doc:"Optional file attachments. Each must include filename, content_type, and base64-encoded content; set content_id to show one inline in the HTML body as cid:ID. Subject to per-attachment and total size limits set by your plan."`
 	Unsubscribe  *Unsubscribe        `json:"unsubscribe,omitempty"`
 }
 
@@ -421,6 +422,7 @@ func (s *Service) ValidateSend(ctx context.Context, userID uint, workspaceID *ui
 		} else if s.settings != nil {
 			maxSize = int64(s.settings.MaxAttachmentSizeMB()) * 1024 * 1024
 		}
+		normalizeContentIDs(req.Attachments)
 		if err := ValidateAttachments(req.Attachments, maxSize, DefaultMaxTotalSize); err != nil {
 			return nil, fmt.Errorf("attachment validation: %w", err)
 		}
@@ -591,6 +593,7 @@ func (s *Service) Send(ctx context.Context, userID, apiKeyID uint, workspaceID *
 		} else if s.settings != nil {
 			maxSize = int64(s.settings.MaxAttachmentSizeMB()) * 1024 * 1024
 		}
+		normalizeContentIDs(req.Attachments)
 		if err := ValidateAttachments(req.Attachments, maxSize, DefaultMaxTotalSize); err != nil {
 			return nil, fmt.Errorf("attachment validation: %w", err)
 		}
