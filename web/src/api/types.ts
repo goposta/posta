@@ -257,6 +257,7 @@ export interface TemplateVersion {
   stylesheet?: StyleSheet | null
   localizations?: TemplateLocalization[] | null
   sample_data: string | null
+  content_hash?: string
   created_at: string
 }
 
