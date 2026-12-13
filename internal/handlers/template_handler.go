@@ -55,7 +55,7 @@ type UpdateTemplateRequest struct {
 	Body struct {
 		Name            string  `json:"name" doc:"A template's name cannot change; only accepted when it is the current one."`
 		DisplayName     string  `json:"display_name"`
-		SampleData      *string `json:"sample_data" default:"{}"`
+		SampleData      *string `json:"sample_data"`
 		DefaultLanguage string  `json:"default_language"`
 		Description     *string `json:"description"`
 	} `json:"body"`
