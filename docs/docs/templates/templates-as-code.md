@@ -1,12 +1,12 @@
 ---
 sidebar_position: 10
 title: Templates as Code
-description: Keep templates in a folder and in git, and sync them with posta-tpl
+description: Keep templates in a folder and in git, and sync them with postatpl
 ---
 
 # Templates as Code
 
-[posta-tpl](https://github.com/goposta/posta-tpl) keeps your email templates in a folder, next to
+[postatpl](https://github.com/goposta/postatpl) keeps your email templates in a folder, next to
 your code and in git. It compares that folder with a workspace and pushes the difference, so
 templates are reviewed in pull requests and deployed like any other change.
 
@@ -15,13 +15,13 @@ It is a command-line tool, a Docker image and a Go package.
 ## Install
 
 Download the archive for your platform from the
-[releases page](https://github.com/goposta/posta-tpl/releases) and put `posta-tpl` on your
+[releases page](https://github.com/goposta/postatpl/releases) and put `postatpl` on your
 `PATH`. Builds exist for Linux, macOS and Windows, on amd64 and arm64.
 
 With Go:
 
 ```shell
-go install github.com/goposta/posta-tpl/cmd/posta-tpl@latest
+go install github.com/goposta/postatpl/cmd/postatpl@latest
 ```
 
 With Docker, mounting the template folder at `/templates`:
@@ -29,7 +29,7 @@ With Docker, mounting the template folder at `/templates`:
 ```shell
 docker run --rm -v "$PWD/templates:/templates" \
   -e POSTA_URL=https://posta.example.com -e POSTA_API_KEY \
-  goposta/posta-tpl push
+  goposta/postatpl push
 ```
 
 Without a command the image runs `plan`. It runs as a non-root user, so add
@@ -41,15 +41,15 @@ You need a workspace [API key](/docs/security/api-keys): `read` is enough for `p
 `push` also needs `write`.
 
 ```shell
-posta-tpl init --url https://posta.example.com   # writes posta.yaml
+postatpl init --url https://posta.example.com   # writes posta.yaml
 export POSTA_API_KEY=...
-posta-tpl pull                                    # the workspace's templates, as files
+postatpl pull                                    # the workspace's templates, as files
 # edit the files, then:
-posta-tpl plan                                    # what would change
-posta-tpl push                                    # apply it
+postatpl plan                                    # what would change
+postatpl push                                    # apply it
 ```
 
-The repository's [examples](https://github.com/goposta/posta-tpl/tree/main/examples) folder holds
+The repository's [examples](https://github.com/goposta/postatpl/tree/main/examples) folder holds
 three templates and a shared stylesheet you can push to try it out.
 
 ## Folder layout
@@ -173,10 +173,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Plan
         if: github.event_name == 'pull_request'
-        run: docker run --rm -v "$PWD/templates:/templates" -e POSTA_URL -e POSTA_API_KEY goposta/posta-tpl:latest plan --exit-code
+        run: docker run --rm -v "$PWD/templates:/templates" -e POSTA_URL -e POSTA_API_KEY goposta/postatpl:latest plan --exit-code
       - name: Push
         if: github.event_name == 'push'
-        run: docker run --rm -v "$PWD/templates:/templates" -e POSTA_URL -e POSTA_API_KEY goposta/posta-tpl:latest push
+        run: docker run --rm -v "$PWD/templates:/templates" -e POSTA_URL -e POSTA_API_KEY goposta/postatpl:latest push
 ```
 
 On a pull request, `plan --exit-code` fails the check when the workspace differs from the folder,
@@ -188,7 +188,7 @@ The `postatpl` package does what the command does, so a Go service can ship its 
 its binary and sync them when it starts:
 
 ```shell
-go get github.com/goposta/posta-tpl
+go get github.com/goposta/postatpl
 ```
 
 ```go
@@ -198,7 +198,7 @@ import (
 	"io/fs"
 	"os"
 
-	postatpl "github.com/goposta/posta-tpl"
+	"github.com/goposta/postatpl"
 )
 
 //go:embed templates
@@ -229,4 +229,4 @@ one version, not one per replica. When a template is blocked because it was edit
 builder, `Sync` still pushes the rest and returns an error that matches `postatpl.ErrBlocked`.
 
 `Plan`, `Push` and `Pull` are available separately, with the same options as the commands. See
-the [package documentation](https://pkg.go.dev/github.com/goposta/posta-tpl).
+the [package documentation](https://pkg.go.dev/github.com/goposta/postatpl).

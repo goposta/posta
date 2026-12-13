@@ -36,7 +36,7 @@ resource:
 | [.NET](/docs/sdks/dotnet) | `Posta` | .NET 10+ |
 
 To keep templates in a folder and in git and sync them from CI, use
-[posta-tpl](/docs/templates/templates-as-code), a command-line tool and Go package built on the
+[postatpl](/docs/templates/templates-as-code), a command-line tool and Go package built on the
 same API.
 
 ## Credentials

@@ -10,7 +10,7 @@ Export templates as JSON and import them into other Posta instances. This is use
 
 :::tip
 To keep templates in git and deploy them to each environment from CI, use
-[posta-tpl](/docs/templates/templates-as-code) instead.
+[postatpl](/docs/templates/templates-as-code) instead.
 :::
 
 ## Export a Template
