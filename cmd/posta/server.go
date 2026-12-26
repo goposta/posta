@@ -418,7 +418,8 @@ func startInboundSMTPServer(
 func startSMTPRelayServer(db *gorm.DB, cfg *config.Config, emailSvc *email.Service) (*smtp.Server, error) {
 	credRepo := repositories.NewSMTPCredentialRepository(db)
 	userRepo := repositories.NewUserRepository(db)
-	backend := smtprelay.NewBackend(credRepo, userRepo, emailSvc, cfg.SMTPRelayMaxMessageSize)
+	members := repositories.NewWorkspaceRepository(db)
+	backend := smtprelay.NewBackend(credRepo, userRepo, members, emailSvc, cfg.SMTPRelayMaxMessageSize)
 	if cfg.SMTPRelayRateLimit > 0 {
 		window := time.Duration(cfg.SMTPRelayRateWindow) * time.Second
 		backend.SetRateLimiter(inbound.NewIPRateLimiter(cfg.SMTPRelayRateLimit, window))

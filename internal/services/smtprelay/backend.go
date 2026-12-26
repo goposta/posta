@@ -22,6 +22,7 @@ package smtprelay
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"net/mail"
@@ -36,20 +37,23 @@ import (
 	"github.com/goposta/posta/internal/services/inbound"
 	"github.com/goposta/posta/internal/storage/repositories"
 	"github.com/jkaninda/logger"
+	"gorm.io/gorm"
 )
 
 type Backend struct {
 	credRepo       *repositories.SMTPCredentialRepository
 	userRepo       *repositories.UserRepository
+	members        middlewares.WorkspaceMemberFinder
 	emailSvc       *email.Service
 	maxMessageSize int64
 	limiter        *inbound.IPRateLimiter
 }
 
-func NewBackend(credRepo *repositories.SMTPCredentialRepository, userRepo *repositories.UserRepository, emailSvc *email.Service, maxMessageSize int64) *Backend {
+func NewBackend(credRepo *repositories.SMTPCredentialRepository, userRepo *repositories.UserRepository, members middlewares.WorkspaceMemberFinder, emailSvc *email.Service, maxMessageSize int64) *Backend {
 	return &Backend{
 		credRepo:       credRepo,
 		userRepo:       userRepo,
+		members:        members,
 		emailSvc:       emailSvc,
 		maxMessageSize: maxMessageSize,
 	}
@@ -76,12 +80,44 @@ func (b *Backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 	}, nil
 }
 
+var (
+	errNotAllowed  = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "credential is no longer allowed to send"}
+	errUnavailable = &smtp.SMTPError{Code: 454, EnhancedCode: smtp.EnhancedCode{4, 7, 0}, Message: "temporary authentication failure"}
+)
+
+// sender returns the user a credential sends as, who must be active and still an editor of its workspace, as for an API key.
+func (b *Backend) sender(cred *models.SMTPCredential) (*models.User, error) {
+	owner, err := b.userRepo.FindByID(cred.UserID)
+	if err != nil {
+		return nil, lookupError(err)
+	}
+	if !owner.Active {
+		return nil, errNotAllowed
+	}
+	member, err := b.members.FindMember(cred.WorkspaceID, cred.UserID)
+	if err != nil {
+		return nil, lookupError(err)
+	}
+	if !member.Role.CanEdit() {
+		return nil, errNotAllowed
+	}
+	return owner, nil
+}
+
+// lookupError keeps a database fault temporary, so the client retries instead of bouncing the message.
+func lookupError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errNotAllowed
+	}
+	logger.Error("smtp relay: could not check the credential", "error", err)
+	return errUnavailable
+}
+
 // credential stays non-nil for the connection's lifetime once AUTH succeeds; Reset does not clear it.
 type session struct {
 	backend    *Backend
 	remote     string
 	credential *models.SMTPCredential
-	ownerEmail string
 	from       string
 	to         []string
 }
@@ -107,13 +143,13 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		if !middlewares.IPAllowed(cred.AllowedIPs, ip) {
 			return smtp.ErrAuthFailed
 		}
-		owner, err := s.backend.userRepo.FindByID(cred.UserID)
-		if err != nil {
+		if _, err := s.backend.sender(cred); errors.Is(err, errUnavailable) {
+			return err
+		} else if err != nil {
 			return smtp.ErrAuthFailed
 		}
 
 		s.credential = cred
-		s.ownerEmail = owner.Email
 		go func() { _ = s.backend.credRepo.UpdateLastUsed(cred.ID) }()
 		return nil
 	}), nil
@@ -177,6 +213,19 @@ func (s *session) Data(r io.Reader) error {
 		return &smtp.SMTPError{Code: 554, EnhancedCode: smtp.EnhancedCode{5, 6, 0}, Message: "malformed message"}
 	}
 
+	// A client may keep one connection open for hours, so access is checked per message and not only at AUTH.
+	cred, err := s.backend.credRepo.FindByID(s.credential.ID)
+	if err != nil {
+		return lookupError(err)
+	}
+	if !cred.IsValid() {
+		return errNotAllowed
+	}
+	owner, err := s.backend.sender(cred)
+	if err != nil {
+		return err
+	}
+
 	attachments := relayAttachments(parsed.Attachments)
 
 	req := &email.SendRequest{
@@ -191,7 +240,7 @@ func (s *session) Data(r io.Reader) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	_, serr := s.backend.emailSvc.Send(ctx, s.credential.UserID, 0, &s.credential.WorkspaceID, s.ownerEmail, req)
+	_, serr := s.backend.emailSvc.Send(ctx, cred.UserID, 0, &cred.WorkspaceID, owner.Email, req)
 	return mapSendError(serr, s.remote)
 }
 

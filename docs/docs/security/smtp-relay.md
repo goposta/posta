@@ -51,7 +51,7 @@ your SMTP client                POSTA_SMTP_RELAY_PORT
 ```
 
 1. Your SMTP client opens a connection to `POSTA_SMTP_RELAY_HOST:POSTA_SMTP_RELAY_PORT` and authenticates with `AUTH PLAIN`, using an SMTP Relay username and password.
-2. Posta looks up the credential, confirms it is not revoked, and ties the rest of the session to the credential's workspace. `MAIL FROM`, `RCPT TO`, and `DATA` are all rejected until AUTH succeeds.
+2. Posta looks up the credential, confirms it is not revoked and that its creator may still send (see [Who a Credential Sends As](#who-a-credential-sends-as)), and ties the rest of the session to the credential's workspace. `MAIL FROM`, `RCPT TO`, and `DATA` are all rejected until AUTH succeeds.
 3. On `DATA`, Posta reads the raw message (bounded by `POSTA_SMTP_RELAY_MAX_MESSAGE_SIZE`), parses subject, HTML/text bodies, and attachments from the MIME body, and builds a send request using the SMTP envelope addresses (`MAIL FROM` / `RCPT TO`) rather than the parsed header addresses — the same behavior a normal MTA would have.
 4. That request is handed to the same `email.Service.Send` used by the HTTP API, scoped to the credential's workspace and owning user. It goes through the identical checks: sender domain verification, suppression-list filtering, rate limits, plan quota, and attachment-size validation, and a normal `Email` record is created and queued for delivery.
 5. The SMTP response code reflects the outcome of that call — see [Send Outcomes](#send-outcomes) below.
@@ -97,6 +97,14 @@ Response (`201`):
 
 Unlike API keys, an SMTP credential has no expiry or scopes — it is either usable or revoked. It does support an IP allowlist (`allowed_ips`), same as [API keys](./api-keys.md#security-features): an empty list permits any IP.
 
+### Who a Credential Sends As
+
+A credential sends as the user who created it, like an API key. It works only while that user's account is active and they are an owner, admin or editor of the workspace. Removing them from the workspace, making them a viewer, or disabling or deleting their account stops their credentials at once, including on connections that are already open. Giving the access back makes the credentials work again; [revoke](#revoking-a-credential) them to stop them for good.
+
+:::tip
+Before removing a member, check whether an application uses a credential they created. Create a new one from an account that stays, and switch the application to it first.
+:::
+
 ### Listing Credentials
 
 ```
@@ -113,7 +121,7 @@ Instantly disables a credential without deleting it, mirroring [API key revocati
 POST /api/v1/workspaces/current/smtp-credentials/{id}/revoke
 ```
 
-A revoked credential fails `AUTH` immediately on its next connection attempt; any already-open session is not forcibly disconnected but subsequent commands on a *new* session will be rejected.
+A revoked credential fails `AUTH` on its next connection attempt. A session that is already open is not disconnected, but every further message on it is rejected with `550 5.7.1`.
 
 ### Deleting a Credential
 
@@ -153,13 +161,14 @@ Because the Relay relays into the same `email.Service.Send` used by `POST /api/v
 | SMTP response | Meaning |
 |---|---|
 | `250` | Accepted and handed to the outbound pipeline as an `Email` record. This includes the case where every recipient was suppressed — Posta still accepts the message, logs it with `suppressed` status, and does not attempt delivery, exactly as the HTTP API does. |
-| `550 5.7.1` | Sender domain is not [verified](../smtp-domains/domain-verification.md) for this workspace. |
+| `550 5.7.1` | Sender domain is not [verified](../smtp-domains/domain-verification.md) for this workspace, or the credential lost its access after `AUTH`. |
 | `452 4.7.0` / `421 4.7.0` | [Rate limit](./rate-limiting.md) or plan quota exceeded; retry later. |
 | `552 5.3.4` | Message exceeds `POSTA_SMTP_RELAY_MAX_MESSAGE_SIZE`. |
 | `554 5.6.0` | Message could not be parsed (malformed MIME). |
 | `451 4.3.0` | Temporary failure (e.g. a transient error while queuing). |
+| `454 4.7.0` | Posta could not check the credential, for example because the database is unreachable; retry later. |
 | `502 5.7.0` | A mail command was sent before a successful `AUTH`. |
-| `535 5.7.8` | `AUTH` failed — unknown or revoked credential, wrong password, inactive user, or the connecting IP is not on the credential's `allowed_ips`. |
+| `535 5.7.8` | `AUTH` failed — unknown or revoked credential, wrong password, a creator who is inactive or can no longer edit the workspace, or the connecting IP is not on the credential's `allowed_ips`. |
 
 Check the eventual delivery outcome of a message the same way you would for an API-sent email — via `GET /api/v1/emails/{id}/status` using the `id` Posta assigned, or by browsing the workspace's email log in the dashboard.
 

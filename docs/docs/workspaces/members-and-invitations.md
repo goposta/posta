@@ -61,7 +61,7 @@ Valid roles are `admin`, `editor`, and `viewer`. The `owner` role cannot be assi
 DELETE /api/v1/workspaces/current/members/{member_id}
 ```
 
-Removes the member identified by their user ID and returns `204`. The workspace owner cannot be removed (`400`).
+Removes the member identified by their user ID and returns `204`. The workspace owner cannot be removed (`400`). API keys and [SMTP relay credentials](../security/smtp-relay.md#who-a-credential-sends-as) the member created stop working, so replace any that an application still uses first.
 
 ## Invitations (workspace side)
 
