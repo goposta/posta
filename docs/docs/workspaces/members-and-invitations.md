@@ -129,6 +129,15 @@ Deletes the pending invitation by its ID and returns `204`.
 
 These routes are for the **recipient** of an invitation. They use JWT auth only and do **not** require the workspace header — the invitee is not yet a member.
 
+### Confirmed email addresses
+
+Anyone can type any address when they register, so a self-registered user whose address was never confirmed can't list invitations, or accept or decline them by ID. Those requests return `403`. They can join in one of these ways:
+
+- Open the link in the invitation email, which shows that they own the mailbox. When email verification is required, they must also verify their address first.
+- Ask a platform administrator to select **Mark verified** on their account. If the account already shows as verified, the administrator selects **Revoke** first. This is the only way when Posta can't send email.
+
+Users created by an administrator, through single sign-on, or from a directory are not affected.
+
 ### List my invitations
 
 ```
@@ -191,7 +200,7 @@ POST /api/v1/invitations/{id}/accept
 POST /api/v1/invitations/{id}/decline
 ```
 
-These take no body. The same validation applies: the invitation must be pending, not expired, and addressed to the authenticated user's email.
+These take no body. The same validation applies: the invitation must be pending, not expired, and addressed to the authenticated user's email. The address must also be [confirmed](#confirmed-email-addresses).
 
 ```bash
 curl -X POST http://localhost:9000/api/v1/invitations/12/accept \

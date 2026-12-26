@@ -603,10 +603,19 @@ func (h *WorkspaceHandler) DeleteInvitation(c *okapi.Context, req *DeleteInvitat
 	return noContent(c)
 }
 
-func (h *WorkspaceHandler) MyInvitations(c *okapi.Context) error {
-	userEmail := c.GetString("email")
+// Only the emailed token shows that a self-registered user owns the invited mailbox, so the routes without it refuse them.
+const unprovenInviteeMessage = "your email address is not confirmed: open the link in the invitation email, or ask an administrator to mark your email as verified"
 
-	invitations, err := h.workspaceRepo.FindPendingInvitationsByEmail(userEmail)
+func (h *WorkspaceHandler) MyInvitations(c *okapi.Context) error {
+	user, err := h.userRepo.FindByID(uint(c.GetInt("user_id")))
+	if err != nil {
+		return c.AbortInternalServerError("user not found")
+	}
+	if user.EmailUnproven {
+		return c.AbortForbidden(unprovenInviteeMessage)
+	}
+
+	invitations, err := h.workspaceRepo.FindPendingInvitationsByEmail(user.Email)
 	if err != nil {
 		return c.AbortInternalServerError("failed to list invitations")
 	}
@@ -714,6 +723,9 @@ func (h *WorkspaceHandler) AcceptInvitationByID(c *okapi.Context, req *AcceptInv
 	if !strings.EqualFold(user.Email, inv.Email) {
 		return c.AbortForbidden("invitation is for a different email address")
 	}
+	if user.EmailUnproven {
+		return c.AbortForbidden(unprovenInviteeMessage)
+	}
 
 	if _, err := h.workspaceRepo.FindMember(inv.WorkspaceID, uint(userID)); err == nil {
 		inv.Status = models.InvitationStatusAccepted
@@ -761,6 +773,9 @@ func (h *WorkspaceHandler) DeclineInvitationByID(c *okapi.Context, req *DeclineI
 	}
 	if !strings.EqualFold(user.Email, inv.Email) {
 		return c.AbortForbidden("invitation is for a different email address")
+	}
+	if user.EmailUnproven {
+		return c.AbortForbidden(unprovenInviteeMessage)
 	}
 
 	inv.Status = models.InvitationStatusDeclined
