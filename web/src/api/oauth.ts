@@ -16,6 +16,9 @@ export const oauthApi = {
   discoverSSO(email: string) {
     return api.post<ApiResponse<SSODiscovery>>('/auth/oauth/discover', { email })
   },
+  verify2FA(code: string) {
+    return api.post<ApiResponse<{ message: string }>>('/auth/oauth/2fa', { code })
+  },
 
   linkedAccounts() {
     return api.get<ApiResponse<OAuthLinkedAccount[]>>('/users/me/oauth')

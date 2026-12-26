@@ -100,7 +100,7 @@ Redirects the user to the provider's authorization page. After authentication, t
 GET /api/v1/auth/oauth/{provider}/callback?code=...&state=...
 ```
 
-Posta exchanges the authorization code for user info and issues a JWT token.
+Posta exchanges the authorization code for user info and issues a JWT token. If the account has 2FA enabled, the sign-in page asks for the code first.
 
 ## API Key Authentication (Programmatic)
 

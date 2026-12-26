@@ -26,7 +26,7 @@ const emptyForm = () => ({
   client_id: '', client_secret: '', issuer: '',
   auth_url: '', token_url: '', userinfo_url: '',
   scopes: 'openid email profile',
-  auto_register: true, hidden: false, allowed_domains: '',
+  auto_register: true, trust_email: false, hidden: false, allowed_domains: '',
 })
 const form = ref(emptyForm())
 
@@ -36,7 +36,7 @@ const editingProvider = ref<OAuthProviderAdmin | null>(null)
 const editForm = ref({
   client_id: '', client_secret: '', issuer: '',
   auth_url: '', token_url: '', userinfo_url: '',
-  scopes: '', auto_register: true, hidden: false, allowed_domains: '',
+  scopes: '', auto_register: true, trust_email: false, hidden: false, allowed_domains: '',
 })
 
 async function fetchProviders() {
@@ -78,6 +78,7 @@ function openEdit(p: OAuthProviderAdmin) {
     userinfo_url: '',
     scopes: p.scopes || '',
     auto_register: p.auto_register,
+    trust_email: p.trust_email,
     hidden: p.hidden,
     allowed_domains: p.allowed_domains || '',
   }
@@ -94,6 +95,7 @@ async function updateProvider() {
     if (editForm.value.issuer) data.issuer = editForm.value.issuer
     if (editForm.value.scopes) data.scopes = editForm.value.scopes
     data.auto_register = editForm.value.auto_register
+    data.trust_email = editForm.value.trust_email
     data.hidden = editForm.value.hidden
     data.allowed_domains = editForm.value.allowed_domains
     await oauthApi.adminUpdate(editingProvider.value.id, data)
@@ -255,6 +257,13 @@ onMounted(() => {
             </div>
             <div class="form-group">
               <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px;">
+                <input type="checkbox" v-model="form.trust_email" />
+                Trust emails without a verification claim
+              </label>
+              <small style="font-size: 12px; color: var(--text-muted); display: block; margin-top: 4px;">For providers that never send email_verified. Only enable it if users can't set their own email address there.</small>
+            </div>
+            <div class="form-group">
+              <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px;">
                 <input type="checkbox" v-model="form.hidden" />
                 Hide from login page (only reachable via email-based SSO discovery)
               </label>
@@ -302,6 +311,13 @@ onMounted(() => {
                 <input type="checkbox" v-model="editForm.auto_register" />
                 Auto-register new users on first login
               </label>
+            </div>
+            <div class="form-group">
+              <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px;">
+                <input type="checkbox" v-model="editForm.trust_email" />
+                Trust emails without a verification claim
+              </label>
+              <small style="font-size: 12px; color: var(--text-muted); display: block; margin-top: 4px;">For providers that never send email_verified. Only enable it if users can't set their own email address there.</small>
             </div>
             <div class="form-group">
               <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px;">

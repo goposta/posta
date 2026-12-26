@@ -35,6 +35,7 @@ import (
 	"github.com/goposta/posta/internal/services/eventbus"
 	"github.com/goposta/posta/internal/services/seeder"
 	sessionpkg "github.com/goposta/posta/internal/services/session"
+	"github.com/goposta/posta/internal/services/twofactor"
 	"github.com/goposta/posta/internal/services/workspaceprovision"
 	"github.com/goposta/posta/internal/storage/repositories"
 	"github.com/jkaninda/logger"
@@ -247,6 +248,9 @@ func (h *OAuthHandler) Callback(c *okapi.Context) error {
 		if errors.Is(err, auth.ErrEmailUnproven) {
 			return redirect("existing_account_email_not_verified")
 		}
+		if errors.Is(err, auth.ErrEmailUnverified) {
+			return redirect("email_not_verified_by_the_provider")
+		}
 		return redirect("account_error")
 	}
 
@@ -254,6 +258,24 @@ func (h *OAuthHandler) Callback(c *okapi.Context) error {
 		return redirect("account_disabled")
 	}
 
+	if user.TwoFactorEnabled {
+		if err := h.startTwoFactor(c, user.ID, provider.DisplayName); err != nil {
+			logger.Error("failed to start the 2FA step", "user_id", user.ID, "err", err)
+			return redirect("account_error")
+		}
+		c.Redirect(http.StatusFound, h.appWebURL+"/login?step=2fa")
+		return nil
+	}
+
+	if err := h.completeSignIn(c, user, provider.DisplayName, isNew); err != nil {
+		return redirect("token_generation_failed")
+	}
+	c.Redirect(http.StatusFound, h.appWebURL+"/auth/oauth/callback")
+	return nil
+}
+
+// completeSignIn sets the session cookie, never a query parameter, so the JWT stays out of browser history and Referer.
+func (h *OAuthHandler) completeSignIn(c *okapi.Context, user *models.User, providerName string, isNew bool) error {
 	// Provisioned before issuing the JWT; idempotent for already-migrated returning users.
 	if h.migrator != nil && h.db != nil {
 		if _, err := h.migrator.EnsureWorkspace(h.db, user.ID); err != nil {
@@ -263,7 +285,7 @@ func (h *OAuthHandler) Callback(c *okapi.Context) error {
 
 	jwtToken, err := h.generateToken(c, user)
 	if err != nil {
-		return redirect("token_generation_failed")
+		return err
 	}
 
 	if h.bus != nil {
@@ -272,17 +294,110 @@ func (h *OAuthHandler) Callback(c *okapi.Context) error {
 			action = "user.oauth_registered"
 		}
 		h.bus.PublishSimple(models.EventCategoryUser, action, &user.ID, user.Email, c.RealIP(),
-			fmt.Sprintf("User %q authenticated via %s", user.Email, provider.DisplayName), nil)
+			fmt.Sprintf("User %q authenticated via %s", user.Email, providerName), nil)
 	}
 
 	now := time.Now()
 	user.LastLoginAt = &now
 	_ = h.userRepo.Update(user)
 
-	// A cookie, not a query parameter, so the JWT never lands in browser history or a Referer header.
 	sessionpkg.SetCookie(c, jwtToken, jwtTokenTTL)
-	c.Redirect(http.StatusFound, h.appWebURL+"/auth/oauth/callback")
 	return nil
+}
+
+const (
+	oauthTwoFactorTTL         = 5 * time.Minute
+	oauthTwoFactorMaxFailures = 10
+	oauthTwoFactorFailWindow  = 15 * time.Minute
+)
+
+type oauthTwoFactorChallenge struct {
+	UserID   uint   `json:"user_id"`
+	Provider string `json:"provider"`
+}
+
+type OAuthTwoFactorRequest struct {
+	Body struct {
+		Code string `json:"code" required:"true"`
+	} `json:"body"`
+}
+
+func (h *OAuthHandler) startTwoFactor(c *okapi.Context, userID uint, providerName string) error {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	token := hex.EncodeToString(raw)
+	data, err := json.Marshal(oauthTwoFactorChallenge{UserID: userID, Provider: providerName})
+	if err != nil {
+		return err
+	}
+	if err := h.redisClient.Set(c.Request().Context(), oauthTwoFactorKey(token), data, oauthTwoFactorTTL).Err(); err != nil {
+		return err
+	}
+	sessionpkg.SetChallengeCookie(c, token, oauthTwoFactorTTL)
+	return nil
+}
+
+func oauthTwoFactorKey(token string) string { return "oauth:2fa:" + token }
+
+// VerifyTwoFactor answers a wrong code with 400, since the dashboard treats 401 as "start the sign-in again".
+func (h *OAuthHandler) VerifyTwoFactor(c *okapi.Context, req *OAuthTwoFactorRequest) error {
+	expired := func() error {
+		sessionpkg.ClearChallengeCookie(c)
+		return c.AbortUnauthorized("sign-in expired, please sign in again")
+	}
+	cookie, err := c.Request().Cookie(sessionpkg.ChallengeCookieName)
+	if err != nil || cookie.Value == "" {
+		return expired()
+	}
+	ctx := c.Request().Context()
+	key := oauthTwoFactorKey(cookie.Value)
+	data, err := h.redisClient.Get(ctx, key).Bytes()
+	if err != nil {
+		return expired()
+	}
+	var challenge oauthTwoFactorChallenge
+	if err := json.Unmarshal(data, &challenge); err != nil {
+		return expired()
+	}
+	user, err := h.userRepo.FindByID(challenge.UserID)
+	if err != nil || !user.Active || !user.TwoFactorEnabled {
+		h.redisClient.Del(ctx, key)
+		return expired()
+	}
+
+	// Counted per account, because each provider sign-in hands out a fresh challenge.
+	failKey := fmt.Sprintf("oauth:2fa:failures:%d", user.ID)
+	attempts, err := h.redisClient.Incr(ctx, failKey).Result()
+	if err != nil {
+		return c.AbortInternalServerError("failed to check the 2FA code")
+	}
+	if attempts == 1 {
+		h.redisClient.Expire(ctx, failKey, oauthTwoFactorFailWindow)
+	}
+	if attempts > oauthTwoFactorMaxFailures {
+		return c.AbortTooManyRequests("too many 2FA attempts, try again later")
+	}
+
+	if !twofactor.ValidateCode(user.TwoFactorSecret, req.Body.Code) {
+		if h.bus != nil {
+			h.bus.PublishSimple(models.EventCategoryUser, "user.login_failed", &user.ID, user.Email, c.RealIP(),
+				fmt.Sprintf("Failed login attempt for %q (bad_2fa)", user.Email), map[string]any{"reason": "bad_2fa"})
+		}
+		return c.AbortBadRequest("invalid 2FA code")
+	}
+
+	// Only the request that deletes the challenge gets a session.
+	if n, err := h.redisClient.Del(ctx, key).Result(); err != nil || n == 0 {
+		return expired()
+	}
+	h.redisClient.Del(ctx, failKey)
+	if err := h.completeSignIn(c, user, challenge.Provider, false); err != nil {
+		return c.AbortInternalServerError("failed to generate token")
+	}
+	sessionpkg.ClearChallengeCookie(c)
+	return ok(c, okapi.M{"message": "signed in"})
 }
 
 func (h *OAuthHandler) ListLinkedAccounts(c *okapi.Context) error {

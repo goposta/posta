@@ -1133,6 +1133,7 @@ export interface OAuthProviderAdmin {
   enabled: boolean
   hidden: boolean
   auto_register: boolean
+  trust_email: boolean
   allowed_domains: string
   created_at: string
 }
@@ -1149,6 +1150,7 @@ export interface OAuthProviderInput {
   userinfo_url?: string
   scopes?: string
   auto_register?: boolean
+  trust_email?: boolean
   hidden?: boolean
   allowed_domains?: string
 }

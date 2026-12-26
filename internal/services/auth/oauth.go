@@ -39,11 +39,24 @@ import (
 // ErrEmailUnproven refuses to link an identity to a self-registered account whose address was never confirmed.
 var ErrEmailUnproven = errors.New("an unverified account already uses this email")
 
+// ErrEmailUnverified refuses a first sign-in when the provider does not vouch for the email.
+var ErrEmailUnverified = errors.New("the provider did not confirm this email as verified")
+
+// claimBool accepts the string form some providers use for email_verified.
+type claimBool bool
+
+func (b *claimBool) UnmarshalJSON(data []byte) error {
+	*b = claimBool(strings.EqualFold(strings.Trim(string(data), `"`), "true"))
+	return nil
+}
+
 type OAuthUserInfo struct {
-	Sub       string
-	Email     string
-	Name      string
-	AvatarURL string
+	Sub   string
+	Email string
+	// EmailVerified is nil when the provider sent no such claim.
+	EmailVerified *bool
+	Name          string
+	AvatarURL     string
 }
 
 type OAuthService struct {
@@ -117,6 +130,7 @@ func (s *OAuthService) ExchangeCode(ctx context.Context, provider *models.OAuthP
 	if rawIDToken, ok := token.Extra("id_token").(string); ok && rawIDToken != "" {
 		info, idErr := s.parseIDToken(ctx, provider, rawIDToken)
 		if idErr == nil {
+			s.fillEmailVerified(ctx, provider, token, info)
 			return info, token, nil
 		}
 		fmt.Printf("[oauth] ID token parse failed for %s: %v, falling back to userinfo\n", provider.Name, idErr)
@@ -129,6 +143,23 @@ func (s *OAuthService) ExchangeCode(ctx context.Context, provider *models.OAuthP
 	}
 
 	return info, token, nil
+}
+
+// fillEmailVerified asks userinfo when the ID token carries no claim; both must describe the same subject and address.
+func (s *OAuthService) fillEmailVerified(ctx context.Context, provider *models.OAuthProvider, token *oauth2.Token, info *OAuthUserInfo) {
+	if info.EmailVerified != nil {
+		return
+	}
+	extra, err := s.fetchUserInfo(ctx, provider, token)
+	if err != nil || extra.Sub != info.Sub {
+		return
+	}
+	if info.Email == "" {
+		info.Email = extra.Email
+	}
+	if strings.EqualFold(extra.Email, info.Email) {
+		info.EmailVerified = extra.EmailVerified
+	}
 }
 
 func (s *OAuthService) parseIDToken(ctx context.Context, provider *models.OAuthProvider, rawIDToken string) (*OAuthUserInfo, error) {
@@ -155,20 +186,22 @@ func (s *OAuthService) parseIDToken(ctx context.Context, provider *models.OAuthP
 	}
 
 	var claims struct {
-		Sub     string `json:"sub"`
-		Email   string `json:"email"`
-		Name    string `json:"name"`
-		Picture string `json:"picture"`
+		Sub           string     `json:"sub"`
+		Email         string     `json:"email"`
+		EmailVerified *claimBool `json:"email_verified"`
+		Name          string     `json:"name"`
+		Picture       string     `json:"picture"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return nil, fmt.Errorf("failed to parse claims: %w", err)
 	}
 
 	return &OAuthUserInfo{
-		Sub:       claims.Sub,
-		Email:     claims.Email,
-		Name:      claims.Name,
-		AvatarURL: claims.Picture,
+		Sub:           claims.Sub,
+		Email:         claims.Email,
+		EmailVerified: (*bool)(claims.EmailVerified),
+		Name:          claims.Name,
+		AvatarURL:     claims.Picture,
 	}, nil
 }
 
@@ -212,13 +245,14 @@ func (s *OAuthService) fetchUserInfo(ctx context.Context, provider *models.OAuth
 	}
 
 	var claims struct {
-		Sub               string `json:"sub"`
-		Email             string `json:"email"`
-		Name              string `json:"name"`
-		PreferredUsername string `json:"preferred_username"`
-		GivenName         string `json:"given_name"`
-		FamilyName        string `json:"family_name"`
-		Picture           string `json:"picture"`
+		Sub               string     `json:"sub"`
+		Email             string     `json:"email"`
+		EmailVerified     *claimBool `json:"email_verified"`
+		Name              string     `json:"name"`
+		PreferredUsername string     `json:"preferred_username"`
+		GivenName         string     `json:"given_name"`
+		FamilyName        string     `json:"family_name"`
+		Picture           string     `json:"picture"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&claims); err != nil {
 		return nil, fmt.Errorf("failed to decode userinfo: %w", err)
@@ -233,10 +267,11 @@ func (s *OAuthService) fetchUserInfo(ctx context.Context, provider *models.OAuth
 	}
 
 	return &OAuthUserInfo{
-		Sub:       claims.Sub,
-		Email:     claims.Email,
-		Name:      name,
-		AvatarURL: claims.Picture,
+		Sub:           claims.Sub,
+		Email:         claims.Email,
+		EmailVerified: (*bool)(claims.EmailVerified),
+		Name:          name,
+		AvatarURL:     claims.Picture,
 	}, nil
 }
 
@@ -264,6 +299,15 @@ func (s *OAuthService) FindOrCreateUser(provider *models.OAuthProvider, info *OA
 	email := strings.ToLower(strings.TrimSpace(info.Email))
 	if email == "" {
 		return nil, false, fmt.Errorf("OAuth provider did not return an email")
+	}
+
+	// An explicit false is refused even for a trusted provider.
+	verified := provider.TrustEmail
+	if info.EmailVerified != nil {
+		verified = *info.EmailVerified
+	}
+	if !verified {
+		return nil, false, ErrEmailUnverified
 	}
 
 	if provider.AllowedDomains != "" {

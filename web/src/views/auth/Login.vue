@@ -17,7 +17,9 @@ const email = ref('')
 const password = ref('')
 const twoFactorCode = ref('')
 const loading = ref(false)
-const requires2FA = ref(false)
+// The provider sign-in succeeded and only the code is missing; there is no password to resend.
+const oauth2FA = ref(route.query.step === '2fa')
+const requires2FA = ref(oauth2FA.value)
 const registrationEnabled = ref(false)
 const passwordResetEnabled = ref(false)
 const oauthProviders = ref<OAuthProviderInfo[]>([])
@@ -48,7 +50,8 @@ const subheading = computed(() => {
 })
 
 onMounted(async () => {
-  emailInput.value?.focus()
+  if (oauth2FA.value) codeInput.value?.focus()
+  else emailInput.value?.focus()
   try {
     const [regRes, oauthRes] = await Promise.all([
       authApi.registrationStatus(),
@@ -131,7 +134,12 @@ async function handleLogin() {
   }
   loading.value = true
   try {
-    await auth.login(email.value, password.value, requires2FA.value ? twoFactorCode.value : undefined)
+    if (oauth2FA.value) {
+      await oauthApi.verify2FA(twoFactorCode.value)
+      await auth.fetchUser()
+    } else {
+      await auth.login(email.value, password.value, requires2FA.value ? twoFactorCode.value : undefined)
+    }
     const redirect = route.query.redirect
     const target = typeof redirect === 'string' && redirect.startsWith('/') ? redirect : '/'
     router.push(target)
@@ -150,6 +158,7 @@ async function handleLogin() {
       notification.error('Too many login attempts. Please try again later.')
       return
     }
+    if (oauth2FA.value) twoFactorCode.value = ''
     const message = err?.response?.data?.error?.message || err?.response?.data?.error || err?.message || 'Login failed.'
     notification.error(message)
   } finally {
@@ -160,6 +169,10 @@ async function handleLogin() {
 function resetLogin() {
   requires2FA.value = false
   twoFactorCode.value = ''
+  if (oauth2FA.value) {
+    oauth2FA.value = false
+    router.replace('/login')
+  }
 }
 </script>
 

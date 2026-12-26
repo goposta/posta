@@ -155,7 +155,8 @@ router.beforeEach(async (to) => {
   if (to.meta.auth && !auth.isAuthenticated) {
     return { name: 'login' }
   }
-  if (to.meta.guest && auth.isAuthenticated) {
+  // The cached profile may be stale while a provider sign-in still waits for its 2FA code.
+  if (to.meta.guest && auth.isAuthenticated && to.query.step !== '2fa') {
     return { name: 'dashboard' }
   }
   if (to.meta.admin && !auth.isAdmin) {
