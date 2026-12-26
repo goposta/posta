@@ -22,7 +22,7 @@ import (
 
 func TestSMTPRelaySTARTTLS(t *testing.T) {
 	certFile, keyFile, roots := testRelayCertificate(t)
-	srv, err := NewSMTPServer(NewBackend(nil, nil, nil, 1024), SMTPConfig{
+	srv, err := NewSMTPServer(NewBackend(nil, nil, nil, nil, 1024), SMTPConfig{
 		Host: "127.0.0.1", Hostname: "localhost", TLSMode: "starttls",
 		TLSCertFile: certFile, TLSKeyFile: keyFile,
 	})
