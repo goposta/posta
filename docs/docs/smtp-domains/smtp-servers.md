@@ -45,6 +45,10 @@ curl -X POST http://localhost:9000/api/v1/workspaces/current/smtp-servers \
 | `starttls` | 587 | Upgrade to TLS after connecting |
 | `ssl` | 465 | TLS from the start |
 
+## Updating a Server
+
+`PUT /api/v1/workspaces/current/smtp-servers/{id}` changes only the fields you send. Leaving out `password` keeps the stored one, except when the request changes `host`, `port` or `encryption`: the password must then be sent again, or the request fails with `400` and nothing is saved. The stored password is only ever sent to the server it was entered for.
+
 ## Testing Connections
 
 Verify SMTP credentials and connectivity before sending via `POST /api/v1/workspaces/current/smtp-servers/{id}/test`. This validates the hostname, port, credentials, and encryption.

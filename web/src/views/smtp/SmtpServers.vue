@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { smtpApi, smtpServerLabel } from '../../api/smtp'
+import { needsPasswordAgain, smtpApi, smtpServerLabel } from '../../api/smtp'
 import type { SmtpResolution, SmtpServer, SmtpServerInput, SmtpServerStats } from '../../api/types'
 import { useNotificationStore } from '../../stores/notification'
 import { useConfirm } from '../../composables/useConfirm'
@@ -185,6 +185,7 @@ const SKIP_REASONS: Record<string, string> = {
 const showModal = ref(false)
 const editing = ref<SmtpServer | null>(null)
 const form = ref<SmtpServerInput>(emptyForm())
+const passwordNeeded = computed(() => needsPasswordAgain(editing.value, form.value))
 const allowedEmailsText = ref('')
 const saving = ref(false)
 
@@ -536,7 +537,8 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
             </div>
             <div class="form-group">
               <label class="form-label" for="smtp-pass">Password</label>
-              <input id="smtp-pass" v-model="form.password" type="password" class="form-input" :required="!editing" />
+              <input id="smtp-pass" v-model="form.password" type="password" class="form-input" :placeholder="editing && !passwordNeeded ? 'Leave blank to keep current' : ''" :required="!editing || passwordNeeded" />
+              <span v-if="passwordNeeded" class="form-hint">Enter the password again: the host, port or encryption changed.</span>
             </div>
             <div class="form-group">
               <label class="form-label" for="smtp-enc">Encryption</label>

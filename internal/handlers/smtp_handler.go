@@ -62,7 +62,7 @@ type UpdateSMTPRequest struct {
 		Host          string    `json:"host"`
 		Port          int       `json:"port"`
 		Username      string    `json:"username"`
-		Password      string    `json:"password"`
+		Password      string    `json:"password" doc:"Empty keeps the stored one; required again when host, port or encryption changes"`
 		Encryption    string    `json:"encryption"`
 		MaxRetries    *int      `json:"max_retries"`
 		AllowedEmails *[]string `json:"allowed_emails"`
@@ -338,6 +338,7 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 		return c.AbortNotFound("SMTP server not found")
 	}
 
+	before := *server
 	connectionChanged := false
 
 	if req.Body.Name != nil {
@@ -366,6 +367,9 @@ func (h *SMTPHandler) Update(c *okapi.Context, req *UpdateSMTPRequest) error {
 	if req.Body.Encryption != "" && req.Body.Encryption != server.Encryption {
 		server.Encryption = req.Body.Encryption
 		connectionChanged = true
+	}
+	if redirectsStoredPassword(&before, server, req.Body.Password) {
+		return c.AbortBadRequest(errPasswordNeeded)
 	}
 	if req.Body.MaxRetries != nil {
 		server.MaxRetries = *req.Body.MaxRetries
@@ -502,6 +506,16 @@ func statusAfterTest(current string, testErr error) string {
 	default:
 		return models.SMTPStatusEnabled
 	}
+}
+
+const errPasswordNeeded = "enter the SMTP password again to change the host, port or encryption"
+
+// redirectsStoredPassword catches an update that would send the saved, write-only password to a server it was not entered for.
+func redirectsStoredPassword(before, after *models.SMTPServer, newPassword string) bool {
+	if newPassword != "" || before.Password == "" {
+		return false
+	}
+	return before.Host != after.Host || before.Port != after.Port || before.Encryption != after.Encryption
 }
 
 func closeCircuit(server *models.SMTPServer) {

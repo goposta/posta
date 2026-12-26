@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { computed, ref, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { serversApi } from "../../api/servers";
+import { needsPasswordAgain } from "../../api/smtp";
+import { apiMessage } from "../../composables/apiError";
 import { useNotificationStore } from "../../stores/notification";
 import { useConfirm } from "../../composables/useConfirm";
 import type { SharedServer, SharedServerInput } from "../../api/types";
@@ -27,6 +29,7 @@ const form = ref<SharedServerInput>({
   allowed_domains: [],
   security_mode: "permissive",
 });
+const passwordNeeded = computed(() => needsPasswordAgain(server.value, form.value));
 const allowedDomainsText = ref("");
 const saving = ref(false);
 
@@ -75,8 +78,8 @@ async function save() {
     notify.success("Server updated");
     showModal.value = false;
     await fetchServer();
-  } catch {
-    notify.error("Failed to update server");
+  } catch (e) {
+    notify.error(apiMessage(e, "Failed to update server"));
   } finally {
     saving.value = false;
   }
@@ -338,8 +341,10 @@ onMounted(fetchServer);
                 v-model="form.password"
                 type="password"
                 class="form-input"
-                placeholder="Leave blank to keep current"
+                :placeholder="passwordNeeded ? '' : 'Leave blank to keep current'"
+                :required="passwordNeeded"
               />
+              <span v-if="passwordNeeded" class="form-hint">Enter the password again: the host, port or encryption changed.</span>
             </div>
             <div class="form-group">
               <label class="form-label">Encryption</label>

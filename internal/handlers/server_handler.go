@@ -62,7 +62,7 @@ type UpdateServerRequest struct {
 		Host           string    `json:"host"`
 		Port           int       `json:"port"`
 		Username       string    `json:"username"`
-		Password       string    `json:"password"`
+		Password       string    `json:"password" doc:"Empty keeps the stored one; required again when host, port or encryption changes"`
 		Encryption     string    `json:"encryption"`
 		MaxRetries     *int      `json:"max_retries"`
 		Status         string    `json:"status"`
@@ -158,6 +158,7 @@ func (h *ServerHandler) Update(c *okapi.Context, req *UpdateServerRequest) error
 		return c.AbortNotFound("server not found")
 	}
 
+	before := server.ToSMTPServer()
 	connectionChanged := false
 
 	if req.Body.Name != "" {
@@ -182,6 +183,9 @@ func (h *ServerHandler) Update(c *okapi.Context, req *UpdateServerRequest) error
 	if req.Body.Encryption != "" && req.Body.Encryption != server.Encryption {
 		server.Encryption = req.Body.Encryption
 		connectionChanged = true
+	}
+	if redirectsStoredPassword(before, server.ToSMTPServer(), req.Body.Password) {
+		return c.AbortBadRequest(errPasswordNeeded)
 	}
 	if req.Body.MaxRetries != nil {
 		server.MaxRetries = *req.Body.MaxRetries
