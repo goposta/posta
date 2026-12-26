@@ -21,10 +21,13 @@
 package middlewares
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/goposta/posta/internal/config"
@@ -35,6 +38,7 @@ import (
 	sessionpkg "github.com/goposta/posta/internal/services/session"
 	"github.com/goposta/posta/internal/storage/repositories"
 	"github.com/jkaninda/okapi"
+	"gorm.io/gorm"
 )
 
 const (
@@ -65,11 +69,18 @@ const tokenLookup = "header:Authorization,cookie:" + SessionCookieName
 const ctxRejection = "auth_rejection"
 
 const (
-	rejectionRevoked   = "revoked"
-	rejectionForbidden = "forbidden"
+	rejectionRevoked     = "revoked"
+	rejectionForbidden   = "forbidden"
+	rejectionDisabled    = "disabled"
+	rejectionUnavailable = "unavailable"
 )
 
-func baseJWTAuth(cfg *config.Config, store *sessionpkg.Store, requireAdmin bool) okapi.JWTAuth {
+// SessionUserFinder is satisfied by *repositories.UserRepository.
+type SessionUserFinder interface {
+	FindByID(id uint) (*models.User, error)
+}
+
+func baseJWTAuth(cfg *config.Config, users SessionUserFinder, store *sessionpkg.Store, requireAdmin bool) okapi.JWTAuth {
 	a := okapi.JWTAuth{
 		SigningSecret: []byte(cfg.JWTSecret),
 		Audience:      "posta",
@@ -82,12 +93,16 @@ func baseJWTAuth(cfg *config.Config, store *sessionpkg.Store, requireAdmin bool)
 			CtxJTI:      "jti",
 		},
 
-		ValidateClaims: validateClaims(store, requireAdmin),
+		ValidateClaims: validateClaims(users, store, requireAdmin),
 	}
 	a.OnUnauthorized = func(c *okapi.Context) error {
 		switch c.GetString(ctxRejection) {
 		case rejectionForbidden:
 			return c.AbortForbidden("insufficient permissions")
+		case rejectionDisabled:
+			return c.AbortForbidden("account is disabled")
+		case rejectionUnavailable:
+			return c.AbortServiceUnavailable("could not check the session, try again")
 		case rejectionRevoked:
 			return c.AbortUnauthorized("session has been revoked")
 		default:
@@ -98,7 +113,7 @@ func baseJWTAuth(cfg *config.Config, store *sessionpkg.Store, requireAdmin bool)
 }
 
 // Runs only after okapi accepted the signature and expiry, so the caller holds a genuine session.
-func validateClaims(store *sessionpkg.Store, requireAdmin bool) func(c *okapi.Context, claims jwt.Claims) error {
+func validateClaims(users SessionUserFinder, store *sessionpkg.Store, requireAdmin bool) func(c *okapi.Context, claims jwt.Claims) error {
 	return func(c *okapi.Context, claims jwt.Claims) error {
 		mapClaims, ok := claims.(jwt.MapClaims)
 		if !ok {
@@ -114,24 +129,78 @@ func validateClaims(store *sessionpkg.Store, requireAdmin bool) func(c *okapi.Co
 			return errors.New("session has been revoked")
 		}
 
-		if requireAdmin {
-			if role, _ := mapClaims["role"].(string); role != string(models.UserRoleAdmin) {
-				c.Set(ctxRejection, rejectionForbidden)
-				return errors.New("admin role required")
-			}
+		// The token's role is only what it was at sign-in, so the account is read on every request.
+		sub, _ := mapClaims["sub"].(float64)
+		user, err := users.FindByID(uint(sub))
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.Set(ctxRejection, rejectionRevoked)
+			return errors.New("account no longer exists")
+		}
+		if err != nil {
+			c.Set(ctxRejection, rejectionUnavailable)
+			return fmt.Errorf("load session user: %w", err)
+		}
+		if !user.Active && !openToScheduledDeletion(c.Request(), user) {
+			c.Set(ctxRejection, rejectionDisabled)
+			return errors.New("account is disabled")
+		}
+		if requireAdmin && !user.IsAdmin() {
+			c.Set(ctxRejection, rejectionForbidden)
+			return errors.New("admin role required")
 		}
 		return nil
 	}
 }
 
+// openToScheduledDeletion lets users who asked for deletion take it back; an admin's deletion also revokes their sessions.
+func openToScheduledDeletion(r *http.Request, user *models.User) bool {
+	if user.ScheduledDeletionAt == nil {
+		return false
+	}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/v1/users/me", "POST /api/v1/users/me/cancel-deletion", "POST /api/v1/users/me/sessions/logout":
+		return true
+	}
+	return false
+}
+
+// EndStreamWithAdminAccess rechecks an open stream, which is otherwise authorized only once, when it starts.
+func EndStreamWithAdminAccess(users SessionUserFinder, store *sessionpkg.Store, interval time.Duration) okapi.Middleware {
+	return func(c *okapi.Context) error {
+		ctx, cancel := context.WithCancel(c.Request().Context())
+		defer cancel()
+		userID, jti := UserID(c), c.GetString(CtxJTI)
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					user, err := users.FindByID(userID)
+					gone := errors.Is(err, gorm.ErrRecordNotFound)
+					demoted := err == nil && (!user.Active || !user.IsAdmin())
+					if gone || demoted || (store != nil && store.IsRevoked(ctx, jti)) {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		*c.Request() = *c.Request().WithContext(ctx)
+		return c.Next()
+	}
+}
+
 // Revoked sessions are rejected when sessionStore is provided.
-func JWTAuth(cfg *config.Config, sessionStore ...*sessionpkg.Store) okapi.JWTAuth {
-	return baseJWTAuth(cfg, firstStore(sessionStore), false)
+func JWTAuth(cfg *config.Config, users SessionUserFinder, sessionStore ...*sessionpkg.Store) okapi.JWTAuth {
+	return baseJWTAuth(cfg, users, firstStore(sessionStore), false)
 }
 
 // An API key is never an admin credential: a psk_ token fails JWT parsing here and is rejected.
-func JWTAdminAuth(cfg *config.Config, sessionStore ...*sessionpkg.Store) okapi.JWTAuth {
-	return baseJWTAuth(cfg, firstStore(sessionStore), true)
+func JWTAdminAuth(cfg *config.Config, users SessionUserFinder, sessionStore ...*sessionpkg.Store) okapi.JWTAuth {
+	return baseJWTAuth(cfg, users, firstStore(sessionStore), true)
 }
 
 func firstStore(stores []*sessionpkg.Store) *sessionpkg.Store {

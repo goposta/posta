@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/goposta/posta/internal/config"
+	"github.com/goposta/posta/internal/models"
 	"github.com/jkaninda/okapi"
 )
 
@@ -54,7 +55,7 @@ func jwtOnlyServer(t *testing.T) *okapi.TestServer {
 	o := okapi.NewTestServer(t)
 	o.Get("/protected", func(c *okapi.Context) error {
 		return c.String(http.StatusOK, c.GetString(CtxAuthMethod))
-	}).Use(Authenticate(JWTAuth(cfg), nil, nil, nil, nil))
+	}).Use(Authenticate(JWTAuth(cfg, fakeUsers{1: {ID: 1, Active: true}}), nil, nil, nil, nil))
 	return o
 }
 
@@ -170,7 +171,7 @@ func TestAuthenticate_RoutesAPIKeyPrefixToKeyPath(t *testing.T) {
 			}()
 
 			cfg := &config.Config{JWTSecret: testSecret}
-			mw := Authenticate(JWTAuth(cfg), nil, nil, nil, nil)
+			mw := Authenticate(JWTAuth(cfg, fakeUsers{1: {ID: 1, Active: true}}), nil, nil, nil, nil)
 			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 			tc.apply(req)
 
@@ -181,7 +182,7 @@ func TestAuthenticate_RoutesAPIKeyPrefixToKeyPath(t *testing.T) {
 	}
 }
 
-// A JWT is not an admin credential unless its role claim says so.
+// The stored role decides, whatever the token's own role claim says.
 func TestJWTAdminAuth_RejectsNonAdmin(t *testing.T) {
 	cfg := &config.Config{JWTSecret: testSecret}
 
@@ -193,14 +194,14 @@ func TestJWTAdminAuth_RejectsNonAdmin(t *testing.T) {
 		{"user", http.StatusForbidden},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
-			adminAuth := JWTAdminAuth(cfg)
+			adminAuth := JWTAdminAuth(cfg, fakeUsers{1: {ID: 1, Active: true, Role: models.UserRole(tc.role)}})
 			o := okapi.NewTestServer(t)
 			o.Get("/admin", func(c *okapi.Context) error {
 				return c.String(http.StatusOK, "ok")
 			}).Use(adminAuth.Middleware)
 
 			req := httptest.NewRequest(http.MethodGet, "/admin", nil)
-			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: testJWT(t, tc.role)})
+			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: testJWT(t, "admin")})
 			rec := httptest.NewRecorder()
 			o.ServeHTTP(rec, req)
 

@@ -642,7 +642,7 @@ func (r *Router) adminRoutes() []okapi.RouteDefinition {
 }
 
 func (r *Router) adminSSERoutes() []okapi.RouteDefinition {
-	adminSSE := r.v1.Group("/admin", r.mw.jwtAdminAuth.Middleware).WithTagInfo(okapi.GroupTag{
+	adminSSE := r.v1.Group("/admin", r.mw.jwtAdminAuth.Middleware, r.mw.adminStream).WithTagInfo(okapi.GroupTag{
 		Name:        tagAdmin,
 		Description: descAdmin,
 	})

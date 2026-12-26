@@ -50,7 +50,9 @@ PUT /api/v1/admin/users/{id}
 }
 ```
 
-All fields are optional. Setting `active` to `false` disables the account. You cannot disable your own account.
+All fields are optional. Setting `active` to `false` disables the account and ends all its sessions. You cannot disable your own account.
+
+A role change takes effect on the user's next request, without a new sign-in. Someone who loses the `admin` role keeps their session, but no longer has access to the admin API.
 
 ## User Metrics
 
@@ -99,7 +101,7 @@ Returns all workspaces a user belongs to, including their plan information.
 DELETE /api/v1/admin/users/{id}
 ```
 
-Disables the account and schedules it for permanent deletion after 7 days. Returns `400 Bad Request` if deletion is already scheduled.
+Disables the account, ends all its sessions, and schedules it for permanent deletion after 7 days. Returns `400 Bad Request` if deletion is already scheduled.
 
 ## Force Delete a User
 

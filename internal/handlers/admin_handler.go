@@ -261,6 +261,9 @@ func (h *AdminHandler) UpdateUser(c *okapi.Context, req *AdminUpdateUserRequest)
 	if err := h.userRepo.Update(user); err != nil {
 		return c.AbortInternalServerError("failed to update user")
 	}
+	if !user.Active {
+		h.endSessions(c, user.ID)
+	}
 
 	if h.bus != nil {
 		adminID := uint(c.GetInt("user_id"))
@@ -294,6 +297,8 @@ func (h *AdminHandler) DeleteUser(c *okapi.Context, req *AdminDeleteUserRequest)
 	if err := h.userRepo.Update(user); err != nil {
 		return c.AbortInternalServerError("failed to schedule account deletion")
 	}
+	// An open session could otherwise cancel the deletion.
+	h.endSessions(c, user.ID)
 
 	if h.bus != nil {
 		adminID := uint(c.GetInt("user_id"))
@@ -573,25 +578,38 @@ func (h *AdminHandler) Disable2FA(c *okapi.Context, req *AdminGetUserRequest) er
 	return ok(c, okapi.M{"message": "2FA disabled"})
 }
 
+func (h *AdminHandler) revokeSessions(c *okapi.Context, userID uint) (int64, error) {
+	// Loaded before revoking: their JTIs are needed for the Redis blacklist.
+	sessions, err := h.sessionRepo.FindActiveByUserID(userID)
+	if err != nil {
+		return 0, err
+	}
+	count, err := h.sessionRepo.RevokeAllByUserID(userID)
+	if err != nil {
+		return 0, err
+	}
+	for _, s := range sessions {
+		h.sessionStore.MarkRevoked(c.Request().Context(), s.JTI, s.ExpiresAt)
+	}
+	return count, nil
+}
+
+// endSessions only logs a failure: the account is already disabled, which the session check enforces by itself.
+func (h *AdminHandler) endSessions(c *okapi.Context, userID uint) {
+	if _, err := h.revokeSessions(c, userID); err != nil {
+		logger.Error("failed to revoke the sessions of a disabled user", "user_id", userID, "err", err)
+	}
+}
+
 func (h *AdminHandler) RevokeUserSessions(c *okapi.Context, req *AdminGetUserRequest) error {
 	user, err := h.userRepo.FindByID(uint(req.ID))
 	if err != nil {
 		return c.AbortNotFound("user not found")
 	}
 
-	// Loaded before revoking: their JTIs are needed for the Redis blacklist.
-	sessions, err := h.sessionRepo.FindActiveByUserID(user.ID)
-	if err != nil {
-		return c.AbortInternalServerError("failed to load sessions")
-	}
-
-	count, err := h.sessionRepo.RevokeAllByUserID(user.ID)
+	count, err := h.revokeSessions(c, user.ID)
 	if err != nil {
 		return c.AbortInternalServerError("failed to revoke sessions")
-	}
-
-	for _, s := range sessions {
-		h.sessionStore.MarkRevoked(c.Request().Context(), s.JTI, s.ExpiresAt)
 	}
 
 	if h.bus != nil {
