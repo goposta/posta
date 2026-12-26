@@ -22,6 +22,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"time"
@@ -99,6 +100,10 @@ func (p *CampaignProcessor) HandleCampaignStart(_ context.Context, t *asynq.Task
 	if campaign.Status != models.CampaignStatusSending {
 		logger.Info("campaign is not in sending status, skipping", "id", campaign.ID, "status", campaign.Status)
 		return nil
+	}
+
+	if stop, err := p.cancelIfForeign(campaign); stop || err != nil {
+		return err
 	}
 
 	if p.settingRepo != nil && campaign.WorkspaceID != nil {
@@ -225,6 +230,10 @@ func (p *CampaignProcessor) HandleCampaignBatch(_ context.Context, t *asynq.Task
 		return nil
 	}
 
+	if stop, err := p.cancelIfForeign(campaign); stop || err != nil {
+		return err
+	}
+
 	pendingMessages, err := p.messageRepo.FindPendingByCampaign(campaign.ID, campaignBatchSize)
 	if err != nil {
 		return fmt.Errorf("failed to get pending messages: %w", err)
@@ -270,8 +279,15 @@ func (p *CampaignProcessor) HandleCampaignBatch(_ context.Context, t *asynq.Task
 		return fmt.Errorf("failed to resolve template content for campaign %d", campaign.ID)
 	}
 
+	scope := repositories.ResourceScope{UserID: campaign.UserID, WorkspaceID: campaign.WorkspaceID}
 	for i := range pendingMessages {
 		msg := &pendingMessages[i]
+
+		// Messages queued by a version that did not check the list's workspace may still be pending.
+		if !repositories.OwnsWorkspaceResource(scope, msg.Subscriber.WorkspaceID) {
+			_ = p.messageRepo.UpdateStatus(msg.ID, models.CampaignMsgSkipped, "subscriber is not in this workspace")
+			continue
+		}
 
 		// Resolve content for subscriber's language (falls back to campaign language)
 		content := defaultContent
@@ -364,6 +380,23 @@ func (p *CampaignProcessor) HandleCampaignBatch(_ context.Context, t *asynq.Task
 		p.dispatcher.DispatchCampaign(campaign.UserID, campaign.WorkspaceID, "campaign.completed", campaign.ID, campaign.Name, campaign.FromEmail)
 	}
 	return nil
+}
+
+// cancelIfForeign guards campaigns stored before the API checked that their list and template are in the same workspace.
+func (p *CampaignProcessor) cancelIfForeign(campaign *models.Campaign) (bool, error) {
+	err := p.campaignRepo.CheckReferences(campaign)
+	if err == nil {
+		return false, nil
+	}
+	var refErr *repositories.CampaignReferenceError
+	if !errors.As(err, &refErr) {
+		return false, fmt.Errorf("failed to check campaign references: %w", err)
+	}
+	logger.Error("campaign cancelled", "id", campaign.ID, "reason", refErr.Error())
+	if _, err := p.messageRepo.SkipPendingForCampaign(campaign.ID, refErr.Error()); err != nil {
+		return false, err
+	}
+	return true, p.campaignRepo.UpdateStatus(campaign.ID, models.CampaignStatusCancelled)
 }
 
 type resolvedContent struct {

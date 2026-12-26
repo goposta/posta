@@ -249,6 +249,7 @@ func (h *AdminHandler) UpdateUser(c *okapi.Context, req *AdminUpdateUserRequest)
 	}
 	if req.Body.EmailVerified != nil {
 		if *req.Body.EmailVerified {
+			user.EmailUnproven = false
 			if user.EmailVerifiedAt == nil {
 				now := time.Now()
 				user.EmailVerifiedAt = &now

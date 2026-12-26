@@ -225,10 +225,11 @@ func (h *UserHandler) Register(c *okapi.Context, req *RegisterRequest) error {
 	}
 
 	user := &models.User{
-		Name:         strings.TrimSpace(req.Body.Name),
-		Email:        email,
-		PasswordHash: string(hash),
-		Role:         models.UserRoleUser,
+		Name:          strings.TrimSpace(req.Body.Name),
+		Email:         email,
+		PasswordHash:  string(hash),
+		Role:          models.UserRoleUser,
+		EmailUnproven: true,
 	}
 
 	if err := h.repo.Create(user); err != nil {

@@ -169,7 +169,7 @@ func (s *Service) uploadAttachments(ctx context.Context, emailUUID string, attac
 		if err != nil {
 			return nil, fmt.Errorf("attachment %q: invalid base64: %w", att.Filename, err)
 		}
-		key := fmt.Sprintf("emails/%s/%d_%s", emailUUID, i, att.Filename)
+		key := fmt.Sprintf("emails/%s/%d_%s", emailUUID, i, blob.SafeName(att.Filename))
 		if err := s.blobStore.Put(ctx, key, bytes.NewReader(decoded), att.ContentType); err != nil {
 			return nil, fmt.Errorf("failed to upload attachment %q: %w", att.Filename, err)
 		}

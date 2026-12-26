@@ -42,8 +42,18 @@ func newFSStore(cfg Config) (*fsStore, error) {
 	return &fsStore{basePath: base}, nil
 }
 
+func (f *fsStore) resolve(key string) (string, error) {
+	if !filepath.IsLocal(key) {
+		return "", fmt.Errorf("fs: key %q is outside the blob directory", key)
+	}
+	return filepath.Join(f.basePath, key), nil
+}
+
 func (f *fsStore) Put(_ context.Context, key string, r io.Reader, _ string) error {
-	path := filepath.Join(f.basePath, key)
+	path, err := f.resolve(key)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("fs mkdir %q: %w", filepath.Dir(path), err)
 	}
@@ -59,7 +69,10 @@ func (f *fsStore) Put(_ context.Context, key string, r io.Reader, _ string) erro
 }
 
 func (f *fsStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
-	path := filepath.Join(f.basePath, key)
+	path, err := f.resolve(key)
+	if err != nil {
+		return nil, err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("fs open %q: %w", path, err)
@@ -68,7 +81,10 @@ func (f *fsStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (f *fsStore) Delete(_ context.Context, key string) error {
-	path := filepath.Join(f.basePath, key)
+	path, err := f.resolve(key)
+	if err != nil {
+		return err
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("fs delete %q: %w", path, err)
 	}

@@ -139,9 +139,12 @@ func (s *Service) Redeem(rawToken string) (*models.User, bool, error) {
 	}
 
 	newlyVerified := user.EmailVerifiedAt == nil
-	if newlyVerified {
-		now := time.Now()
-		user.EmailVerifiedAt = &now
+	if newlyVerified || user.EmailUnproven {
+		if newlyVerified {
+			now := time.Now()
+			user.EmailVerifiedAt = &now
+		}
+		user.EmailUnproven = false
 		if err := s.userRepo.Update(user); err != nil {
 			return nil, false, fmt.Errorf("emailverify: mark user verified: %w", err)
 		}

@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -243,6 +244,9 @@ func (h *OAuthHandler) Callback(c *okapi.Context) error {
 	user, isNew, err := h.oauthService.FindOrCreateUser(provider, userInfo, token)
 	if err != nil {
 		logger.Error("OAuth account resolution failed for provider %s: %v", provider.Name, err)
+		if errors.Is(err, auth.ErrEmailUnproven) {
+			return redirect("existing_account_email_not_verified")
+		}
 		return redirect("account_error")
 	}
 
