@@ -58,6 +58,7 @@ type CreateOAuthProviderRequest struct {
 		UserInfoURL    string `json:"userinfo_url"`
 		Scopes         string `json:"scopes"`
 		AutoRegister   *bool  `json:"auto_register"`
+		TrustEmail     *bool  `json:"trust_email" doc:"Accept emails from a provider that sends no email_verified claim. Only for providers whose users cannot set their own address. An explicit false is still refused."`
 		Hidden         *bool  `json:"hidden"`
 		AllowedDomains string `json:"allowed_domains"`
 	} `json:"body"`
@@ -78,6 +79,7 @@ type UpdateOAuthProviderRequest struct {
 		Enabled        *bool  `json:"enabled"`
 		Hidden         *bool  `json:"hidden"`
 		AutoRegister   *bool  `json:"auto_register"`
+		TrustEmail     *bool  `json:"trust_email" doc:"Accept emails from a provider that sends no email_verified claim. Only for providers whose users cannot set their own address. An explicit false is still refused."`
 		AllowedDomains string `json:"allowed_domains"`
 	} `json:"body"`
 }
@@ -96,6 +98,7 @@ type OAuthProviderResponse struct {
 	Enabled        bool   `json:"enabled"`
 	Hidden         bool   `json:"hidden"`
 	AutoRegister   bool   `json:"auto_register"`
+	TrustEmail     bool   `json:"trust_email"`
 	AllowedDomains string `json:"allowed_domains"`
 	CreatedAt      string `json:"created_at"`
 }
@@ -158,6 +161,9 @@ func (h *OAuthAdminHandler) CreateProvider(c *okapi.Context, req *CreateOAuthPro
 	}
 	if req.Body.AutoRegister != nil {
 		provider.AutoRegister = *req.Body.AutoRegister
+	}
+	if req.Body.TrustEmail != nil {
+		provider.TrustEmail = *req.Body.TrustEmail
 	}
 	if req.Body.Hidden != nil {
 		provider.Hidden = *req.Body.Hidden
@@ -231,6 +237,9 @@ func (h *OAuthAdminHandler) UpdateProvider(c *okapi.Context, req *UpdateOAuthPro
 	}
 	if req.Body.AutoRegister != nil {
 		provider.AutoRegister = *req.Body.AutoRegister
+	}
+	if req.Body.TrustEmail != nil {
+		provider.TrustEmail = *req.Body.TrustEmail
 	}
 	provider.UpdatedAt = time.Now()
 
@@ -313,6 +322,7 @@ func toProviderResponse(p *models.OAuthProvider) OAuthProviderResponse {
 		Enabled:        p.Enabled,
 		Hidden:         p.Hidden,
 		AutoRegister:   p.AutoRegister,
+		TrustEmail:     p.TrustEmail,
 		AllowedDomains: p.AllowedDomains,
 		CreatedAt:      p.CreatedAt.Format(time.RFC3339),
 	}

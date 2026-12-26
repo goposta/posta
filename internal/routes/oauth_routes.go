@@ -79,6 +79,22 @@ func (r *Router) oauthRoutes() []okapi.RouteDefinition {
 				okapi.DocHide(),
 			},
 		},
+		{
+			Method:      http.MethodPost,
+			Path:        "/2fa",
+			Handler:     okapi.H(r.h.oauth.VerifyTwoFactor),
+			Group:       oauthPublic,
+			Middlewares: []okapi.Middleware{r.mw.loginLimiter},
+			Summary:     "Complete OAuth sign-in with 2FA",
+			Description: "Finishes a provider sign-in for an account with 2FA enabled. Uses the cookie set by the OAuth callback and sets the session cookie.",
+			Request:     &handlers.OAuthTwoFactorRequest{},
+			Response:    &dto.Response[dto.MessageData]{},
+			Options: []okapi.RouteOption{
+				okapi.DocResponse(400, &dto.ErrorResponseBody{}),
+				okapi.DocResponse(401, &dto.ErrorResponseBody{}),
+				okapi.DocResponse(429, &dto.ErrorResponseBody{}),
+			},
+		},
 	}...)
 
 	oauthUser := r.v1.Group("/users/me/oauth", r.mw.jwtOnly).WithTagInfo(okapi.GroupTag{

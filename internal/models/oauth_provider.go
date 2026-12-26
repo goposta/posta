@@ -44,6 +44,7 @@ type OAuthProvider struct {
 	Enabled        bool              `json:"enabled" gorm:"default:true;not null"`
 	Hidden         bool              `json:"hidden" gorm:"default:false;not null"`
 	AutoRegister   bool              `json:"auto_register" gorm:"default:true"`
+	TrustEmail     bool              `json:"trust_email" gorm:"default:false;not null"`
 	AllowedDomains string            `json:"allowed_domains"`
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`

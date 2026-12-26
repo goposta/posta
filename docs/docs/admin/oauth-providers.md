@@ -76,11 +76,22 @@ POST /api/v1/admin/oauth/providers
 | `userinfo_url` | No | — | User info endpoint (required for `oidc`) |
 | `scopes` | No | `openid email profile` | OAuth scopes to request |
 | `auto_register` | No | `true` | Automatically create accounts for new users |
+| `trust_email` | No | `false` | Accept emails from a provider that sends no `email_verified` claim. See [Verified Emails](#verified-emails) |
 | `allowed_domains` | No | — | Comma-separated list of allowed email domains |
 
 :::caution
 `client_id` and `client_secret` are never returned in API responses.
 :::
+
+## Verified Emails
+
+The first time someone signs in through a provider, Posta uses their email address to find or create their account. It only does so when the provider confirms the address with `email_verified: true`, in the ID token or at the user info endpoint. Otherwise the sign-in page shows "email not verified by the provider". People who have already signed in through the provider are not affected.
+
+Some providers, such as Microsoft Entra ID, don't send this claim. For those, select **Trust emails without a verification claim** (`trust_email`). Only do this if users can't set their own email address at the provider: anyone who can would be able to sign in to the Posta account with that address, including an administrator's. An explicit `email_verified: false` is always refused.
+
+## Two-Factor Authentication
+
+An account with 2FA enabled in Posta is asked for its code after signing in through a provider, just as after a password. This applies even if the provider has already asked for a second factor.
 
 ## Linking Existing Accounts
 

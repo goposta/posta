@@ -30,28 +30,38 @@ import (
 // CookieName is HttpOnly (no XSS read) and SameSite=Strict (no CSRF); non-browser clients use the Authorization header.
 const CookieName = "posta_session"
 
-// SetCookie writes the header itself since okapi's SetCookie cannot express SameSite; a JWT needs no escaping.
+// ChallengeCookieName identifies a sign-in that still needs its 2FA code; it grants nothing by itself.
+const (
+	ChallengeCookieName = "posta_2fa"
+	challengeCookiePath = "/api/v1/auth/oauth"
+)
+
 func SetCookie(c *okapi.Context, token string, ttl time.Duration) {
-	http.SetCookie(c.Response(), &http.Cookie{
-		Name:     CookieName,
-		Value:    token,
-		Path:     "/",
-		MaxAge:   int(ttl.Seconds()),
-		Expires:  time.Now().Add(ttl),
-		Secure:   isHTTPS(c),
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-	})
+	writeCookie(c, CookieName, "/", token, ttl)
 }
 
-// ClearCookie's attributes other than MaxAge must match SetCookie's or the browser keeps the original cookie.
-func ClearCookie(c *okapi.Context) {
+func ClearCookie(c *okapi.Context) { writeCookie(c, CookieName, "/", "", 0) }
+
+func SetChallengeCookie(c *okapi.Context, token string, ttl time.Duration) {
+	writeCookie(c, ChallengeCookieName, challengeCookiePath, token, ttl)
+}
+
+func ClearChallengeCookie(c *okapi.Context) {
+	writeCookie(c, ChallengeCookieName, challengeCookiePath, "", 0)
+}
+
+// writeCookie writes the header itself since okapi's SetCookie cannot express SameSite; clearing must reuse the same attributes.
+func writeCookie(c *okapi.Context, name, path, value string, ttl time.Duration) {
+	maxAge, expires := int(ttl.Seconds()), time.Now().Add(ttl)
+	if ttl <= 0 {
+		maxAge, expires = -1, time.Unix(0, 0)
+	}
 	http.SetCookie(c.Response(), &http.Cookie{
-		Name:     CookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		Expires:  time.Unix(0, 0),
+		Name:     name,
+		Value:    value,
+		Path:     path,
+		MaxAge:   maxAge,
+		Expires:  expires,
 		Secure:   isHTTPS(c),
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
