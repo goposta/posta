@@ -82,6 +82,7 @@ type Router struct {
 type routerMiddleware struct {
 	// Only an admin user session satisfies this: /admin/* never accepts an API key, whatever its scopes.
 	jwtAdminAuth okapi.JWTAuth
+	adminStream  okapi.Middleware
 	// auth accepts a user JWT or an API key; it guards workspace-scoped routes.
 	auth okapi.Middleware
 	// jwtOnly guards account-level routes (profile, 2FA, API keys), which a machine key must not reach.
@@ -237,8 +238,8 @@ func InitRoutes(app *okapi.Okapi, db *gorm.DB, redisClient *redis.Client, cfg *c
 	wm.OnCount(metrics.SetActiveWorkers)
 	wm.Start(ctx)
 
-	jwtAuth := middlewares.JWTAuth(cfg, sessionStore)
-	jwtAdminAuth := middlewares.JWTAdminAuth(cfg, sessionStore)
+	jwtAuth := middlewares.JWTAuth(cfg, userRepo, sessionStore)
+	jwtAdminAuth := middlewares.JWTAdminAuth(cfg, userRepo, sessionStore)
 
 	if edition == nil {
 		edition = enterprise.Community()
@@ -255,6 +256,7 @@ func InitRoutes(app *okapi.Okapi, db *gorm.DB, redisClient *redis.Client, cfg *c
 		v1:  app.Group("/api/v1"),
 		mw: routerMiddleware{
 			jwtAdminAuth:      jwtAdminAuth,
+			adminStream:       middlewares.EndStreamWithAdminAccess(userRepo, sessionStore, 15*time.Second),
 			auth:              middlewares.Authenticate(jwtAuth, apiKeyService, userRepo, apiKeyRepo, workspaceRepo),
 			jwtOnly:           jwtAuth.Middleware,
 			apiKey:            middlewares.APIKeyAuth(apiKeyService, userRepo, apiKeyRepo, workspaceRepo),
