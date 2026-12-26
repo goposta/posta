@@ -14,6 +14,7 @@ const wsStore = useWorkspaceStore()
 
 const workspaces = ref<Workspace[]>([])
 const invitations = ref<WorkspaceInvitation[]>([])
+const invitationsNotice = ref('')
 const loading = ref(true)
 
 const showCreateModal = ref(false)
@@ -25,11 +26,15 @@ const creating = ref(false)
 
 async function fetchData() {
   loading.value = true
+  invitationsNotice.value = ''
   try {
     const [wsRes, invRes] = await Promise.all([
       workspaceApi.list(),
       // Refused until the email is verified, which must not hide the workspaces.
-      workspaceApi.myInvitations().catch(() => null),
+      workspaceApi.myInvitations().catch((err: any) => {
+        if (err.response?.status === 403) invitationsNotice.value = err.response.data?.error?.message || ''
+        return null
+      }),
     ])
     workspaces.value = wsRes.data.data ?? []
     invitations.value = invRes?.data.data ?? []
@@ -123,6 +128,9 @@ if (route.query.create !== undefined) {
     </div>
 
     <template v-else>
+      <p v-if="invitationsNotice" class="text-muted" style="font-size: 13px; margin-bottom: 16px;">
+        Pending invitations are hidden because {{ invitationsNotice }}.
+      </p>
       <div v-if="invitations.length > 0" class="card" style="margin-bottom: 20px;">
         <div class="card-header" style="display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border-primary); font-weight: 600; font-size: 14px;">
           <span>Pending Invitations ({{ invitations.length }})</span>
