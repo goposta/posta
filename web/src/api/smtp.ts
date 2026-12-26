@@ -34,6 +34,13 @@ export const smtpApi = {
   },
 }
 
+type SmtpTarget = { host: string; port: number; encryption?: string; username?: string }
+
+export function needsPasswordAgain(saved: SmtpTarget | null, form: SmtpTarget) {
+  if (!saved?.username) return false
+  return saved.host !== form.host || saved.port !== form.port || saved.encryption !== form.encryption
+}
+
 export function smtpServerLabel(s: { name?: string; host: string }) {
   return s.name?.trim() || s.host
 }

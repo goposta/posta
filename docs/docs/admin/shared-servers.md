@@ -79,6 +79,8 @@ PUT /api/v1/admin/servers/{id}
 
 All fields are optional. If `host`, `port`, `username`, `password`, or `encryption` are changed, the connection is re-validated automatically.
 
+Leaving out `password` keeps the stored one, except when the request changes `host`, `port` or `encryption` of a server that has a password: send the password again, or the request fails with `400` and nothing is saved.
+
 To change status directly, include `"status": "enabled"` or `"status": "disabled"` in the body. Setting `status: enabled` triggers a connection re-validation before enabling.
 
 ## Delete a Server

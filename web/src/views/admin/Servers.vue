@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { serversApi } from '../../api/servers'
+import { needsPasswordAgain } from '../../api/smtp'
+import { apiMessage } from '../../composables/apiError'
 import type { SharedServer, SharedServerInput, Pageable } from '../../api/types'
 import { useNotificationStore } from '../../stores/notification'
 import { useConfirm } from '../../composables/useConfirm'
@@ -31,6 +33,7 @@ const editing = ref<SharedServer | null>(null)
   allowed_domains: [],
   security_mode: 'permissive',
 })
+const passwordNeeded = computed(() => needsPasswordAgain(editing.value, form.value))
 const allowedDomainsText = ref('')
 const saving = ref(false)
 
@@ -98,8 +101,8 @@ async function save() {
     }
     showModal.value = false
     await goToPage(pageable.value.current_page)
-  } catch {
-    notify.error('Failed to save server')
+  } catch (e) {
+    notify.error(apiMessage(e, 'Failed to save server'))
   } finally {
     saving.value = false
   }
@@ -245,7 +248,8 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
             </div>
             <div class="form-group">
               <label class="form-label">Password</label>
-              <input v-model="form.password" type="password" class="form-input" :placeholder="editing ? 'Leave blank to keep current' : ''" :required="!editing" />
+              <input v-model="form.password" type="password" class="form-input" :placeholder="editing && !passwordNeeded ? 'Leave blank to keep current' : ''" :required="!editing || passwordNeeded" />
+              <span v-if="passwordNeeded" class="form-hint">Enter the password again: the host, port or encryption changed.</span>
             </div>
             <div class="form-group">
               <label class="form-label">Encryption</label>
