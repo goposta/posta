@@ -44,7 +44,7 @@ curl -X POST http://localhost:9000/api/v1/workspaces/current/bounces \
   }'
 ```
 
-Returns `201 Created` with the recorded bounce. An invalid `type` returns `400`, and an unknown `email_id` returns `404`.
+Returns `201 Created` with the recorded bounce. An invalid `type` returns `400`, and an `email_id` that is unknown or belongs to another workspace returns `404`. Recording a bounce needs the editor role or higher.
 
 ## List Bounces
 

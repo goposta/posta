@@ -78,7 +78,7 @@ Attachment metadata and headers are stored internally (`attachments_json`, `head
 DELETE /api/v1/workspaces/current/inbound-emails/{id}
 ```
 
-Removes the record and best-effort deletes its blob-stored raw message and attachments. Returns `204 No Content`.
+Removes the record and best-effort deletes its blob-stored raw message and attachments. Returns `204 No Content`. Needs the editor role or higher; viewers get `403`.
 
 ## Retry Dispatch
 
@@ -86,7 +86,7 @@ Removes the record and best-effort deletes its blob-stored raw message and attac
 POST /api/v1/workspaces/current/inbound-emails/{id}/retry
 ```
 
-Re-enqueues a message for processing. `quarantined` records are re-run through the MIME parse pipeline; `failed` and stuck `received` records are re-dispatched to your webhook. Only `failed`, `quarantined`, or stuck `received` messages can be retried — others return `400`.
+Re-enqueues a message for processing. `quarantined` records are re-run through the MIME parse pipeline; `failed` and stuck `received` records are re-dispatched to your webhook. Only `failed`, `quarantined`, or stuck `received` messages can be retried — others return `400`. Needs the editor role or higher; viewers get `403`.
 
 ```json
 {

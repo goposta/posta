@@ -371,6 +371,9 @@ func (h *EmailHandler) GetStatus(c *okapi.Context, req *GetEmailRequest) error {
 }
 
 func (h *EmailHandler) Retry(c *okapi.Context, req *GetEmailRequest) error {
+	if err := requireEdit(c); err != nil {
+		return c.AbortForbidden("Insufficient workspace permissions", err)
+	}
 	userID := c.GetInt("user_id")
 	scope := getScope(c)
 	resp, err := h.service.RetryEmail(req.ID, uint(userID), scope.WorkspaceID)

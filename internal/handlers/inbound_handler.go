@@ -298,6 +298,9 @@ func (h *InboundHandler) List(c *okapi.Context, req *InboundListRequest) error {
 
 // Delete also cleans up blob-stored content.
 func (h *InboundHandler) Delete(c *okapi.Context, req *GetEmailRequest) error {
+	if err := requireEdit(c); err != nil {
+		return c.AbortForbidden("Insufficient workspace permissions", err)
+	}
 	rec, err := h.repo.FindByUUID(req.ID)
 	if err != nil {
 		return c.AbortNotFound("inbound email not found")
@@ -329,6 +332,9 @@ func (h *InboundHandler) Delete(c *okapi.Context, req *GetEmailRequest) error {
 
 // Quarantined (unparsed) records rerun inbound:parse; failed or stuck parsed ones go back through inbound:process.
 func (h *InboundHandler) Retry(c *okapi.Context, req *GetEmailRequest) error {
+	if err := requireEdit(c); err != nil {
+		return c.AbortForbidden("Insufficient workspace permissions", err)
+	}
 	if h.producer == nil {
 		return c.AbortForbidden("inbound retry requires an async worker")
 	}
