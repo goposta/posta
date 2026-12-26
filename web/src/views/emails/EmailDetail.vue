@@ -3,11 +3,13 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { emailsApi } from '../../api/emails'
 import { useNotificationStore } from '../../stores/notification'
+import { useWorkspaceStore } from '../../stores/workspace'
 import type { Email } from '../../api/types'
 
 const route = useRoute()
 const router = useRouter()
 const notification = useNotificationStore()
+const wsStore = useWorkspaceStore()
 const loading = ref(true)
 const retrying = ref(false)
 const email = ref<Email | null>(null)
@@ -78,7 +80,7 @@ function parseHeaders(json: string): Record<string, string> | null {
       <h1>Email Detail</h1>
       <div style="display: flex; gap: 8px">
         <button
-          v-if="email && email.status === 'failed'"
+          v-if="wsStore.canEdit && email && email.status === 'failed'"
           class="btn btn-primary"
           :disabled="retrying"
           @click="retryEmail"

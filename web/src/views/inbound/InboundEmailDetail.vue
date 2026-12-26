@@ -3,11 +3,13 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { inboundApi } from '../../api/inbound'
 import { useNotificationStore } from '../../stores/notification'
+import { useWorkspaceStore } from '../../stores/workspace'
 import type { InboundEmail, InboundAttachmentMeta } from '../../api/types'
 
 const route = useRoute()
 const router = useRouter()
 const notify = useNotificationStore()
+const wsStore = useWorkspaceStore()
 const loading = ref(true)
 const email = ref<InboundEmail | null>(null)
 const activeTab = ref<'html' | 'text'>('html')
@@ -121,7 +123,7 @@ function formatBytes(n: number) {
       <h1>Inbound Email</h1>
       <div style="display: flex; gap: 8px">
         <button
-          v-if="email && (email.status === 'failed' || email.status === 'received' || email.status === 'quarantined')"
+          v-if="wsStore.canEdit && email && (email.status === 'failed' || email.status === 'received' || email.status === 'quarantined')"
           class="btn btn-primary"
           :disabled="retrying"
           @click="retryEmail"
@@ -136,7 +138,7 @@ function formatBytes(n: number) {
           rel="noopener"
         >Download .eml</a>
         <button
-          v-if="email"
+          v-if="wsStore.canEdit && email"
           class="btn btn-danger"
           :disabled="deleting"
           @click="deleteEmail"

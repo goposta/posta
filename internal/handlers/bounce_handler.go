@@ -67,7 +67,7 @@ func (h *BounceHandler) Record(c *okapi.Context, req *RecordBounceRequest) error
 	}
 
 	em, err := h.emailRepo.FindByUUID(req.Body.EmailID)
-	if err != nil {
+	if err != nil || !ownsResource(c, em.UserID, em.WorkspaceID) {
 		return c.AbortNotFound("email not found")
 	}
 
