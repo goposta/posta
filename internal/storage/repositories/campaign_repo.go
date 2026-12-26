@@ -56,6 +56,39 @@ func (r *CampaignRepository) FindByIDForScope(id uint, scope ResourceScope) (*mo
 	return &c, nil
 }
 
+// CheckReferences returns a CampaignReferenceError when the list, template or version is not in the campaign's own workspace.
+func (r *CampaignRepository) CheckReferences(c *models.Campaign) error {
+	scope := ResourceScope{UserID: c.UserID, WorkspaceID: c.WorkspaceID}
+	checks := []struct {
+		name  string
+		query *gorm.DB
+	}{
+		{"subscriber list", ApplyScope(r.db.Model(&models.SubscriberList{}), scope).Where("id = ?", c.ListID)},
+		{"template", ApplyScope(r.db.Model(&models.Template{}), scope).Where("id = ?", c.TemplateID)},
+	}
+	if c.TemplateVersionID != nil {
+		checks = append(checks, struct {
+			name  string
+			query *gorm.DB
+		}{"template version", r.db.Model(&models.TemplateVersion{}).
+			Where("id = ? AND template_id = ?", *c.TemplateVersionID, c.TemplateID)})
+	}
+	for _, check := range checks {
+		var count int64
+		if err := check.query.Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return &CampaignReferenceError{Resource: check.name}
+		}
+	}
+	return nil
+}
+
+type CampaignReferenceError struct{ Resource string }
+
+func (e *CampaignReferenceError) Error() string { return e.Resource + " not found" }
+
 func (r *CampaignRepository) FindByScope(scope ResourceScope, status string, limit, offset int) ([]models.Campaign, int64, error) {
 	var items []models.Campaign
 	var total int64

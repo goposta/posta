@@ -61,6 +61,10 @@ var registry = []Step{
 		ID:    "2026-12-13-template-content-hash",
 		Apply: applyTemplateContentHash,
 	},
+	{
+		ID:    "2026-12-26-unproven-emails",
+		Apply: applyUnprovenEmails,
+	},
 }
 
 func Registry() []Step {

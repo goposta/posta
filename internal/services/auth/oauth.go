@@ -22,6 +22,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,6 +35,9 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
+
+// ErrEmailUnproven refuses to link an identity to a self-registered account whose address was never confirmed.
+var ErrEmailUnproven = errors.New("an unverified account already uses this email")
 
 type OAuthUserInfo struct {
 	Sub       string
@@ -281,6 +285,10 @@ func (s *OAuthService) FindOrCreateUser(provider *models.OAuthProvider, info *OA
 
 	existingUser, err := s.userRepo.FindByEmail(email)
 	if err == nil && existingUser != nil {
+		// Whoever registered it may not own the mailbox, and would keep their password on the linked account.
+		if existingUser.EmailUnproven {
+			return nil, false, ErrEmailUnproven
+		}
 		oauthAccount := &models.OAuthAccount{
 			UserID:         existingUser.ID,
 			ProviderID:     provider.ID,

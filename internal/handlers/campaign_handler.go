@@ -182,6 +182,9 @@ func (h *CampaignHandler) Create(c *okapi.Context, req *CreateCampaignRequest) e
 		ScheduledAt:       req.Body.ScheduledAt,
 	}
 
+	if err := h.campaignRepo.CheckReferences(campaign); err != nil {
+		return abortCampaignReference(c, err)
+	}
 	if err := h.campaignRepo.Create(campaign); err != nil {
 		return c.AbortInternalServerError("failed to create campaign")
 	}
@@ -247,6 +250,10 @@ func (h *CampaignHandler) Update(c *okapi.Context, req *UpdateCampaignRequest) e
 		campaign.FromName = req.Body.FromName
 	}
 	if req.Body.TemplateID != nil {
+		if *req.Body.TemplateID != campaign.TemplateID {
+			// A version belongs to one template, so the old pin cannot follow the change.
+			campaign.TemplateVersionID = nil
+		}
 		campaign.TemplateID = *req.Body.TemplateID
 	}
 	if req.Body.TemplateVersionID != nil {
@@ -279,6 +286,9 @@ func (h *CampaignHandler) Update(c *okapi.Context, req *UpdateCampaignRequest) e
 	now := time.Now()
 	campaign.UpdatedAt = &now
 
+	if err := h.campaignRepo.CheckReferences(campaign); err != nil {
+		return abortCampaignReference(c, err)
+	}
 	if err := h.campaignRepo.Update(campaign); err != nil {
 		return c.AbortInternalServerError("failed to update campaign")
 	}
@@ -315,6 +325,9 @@ func (h *CampaignHandler) Send(c *okapi.Context, req *CampaignActionRequest) err
 	}
 	if campaign.Status != models.CampaignStatusDraft {
 		return c.AbortBadRequest("can only send draft campaigns")
+	}
+	if err := h.campaignRepo.CheckReferences(campaign); err != nil {
+		return abortCampaignReference(c, err)
 	}
 
 	// Warn, don't block: the SMTP-server layer owns policy, and ownership may legitimately be unproven yet.
@@ -484,6 +497,14 @@ func (h *CampaignHandler) ListMessages(c *okapi.Context, req *ListCampaignMessag
 // findScoped bundles the lookup with the workspace ownership check so no callsite can forget it.
 func (h *CampaignHandler) findScoped(c *okapi.Context, id uint) (*models.Campaign, error) {
 	return h.campaignRepo.FindByIDForScope(id, getScope(c))
+}
+
+func abortCampaignReference(c *okapi.Context, err error) error {
+	var refErr *repositories.CampaignReferenceError
+	if errors.As(err, &refErr) {
+		return c.AbortNotFound(refErr.Error())
+	}
+	return c.AbortInternalServerError("failed to check campaign references")
 }
 
 // warnSenderDeliverable only logs: blocking belongs to the SMTP-server layer's per-server policy.

@@ -28,10 +28,11 @@ async function fetchData() {
   try {
     const [wsRes, invRes] = await Promise.all([
       workspaceApi.list(),
-      workspaceApi.myInvitations(),
+      // Refused until the email is verified, which must not hide the workspaces.
+      workspaceApi.myInvitations().catch(() => null),
     ])
     workspaces.value = wsRes.data.data ?? []
-    invitations.value = invRes.data.data ?? []
+    invitations.value = invRes?.data.data ?? []
   } catch {
     notify.error('Failed to load workspaces')
   } finally {

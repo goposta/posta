@@ -82,6 +82,12 @@ POST /api/v1/admin/oauth/providers
 `client_id` and `client_secret` are never returned in API responses.
 :::
 
+## Linking Existing Accounts
+
+The first sign-in through a provider links to the Posta account with the same email address. Posta refuses the link when that account was self-registered and its address was never confirmed, since someone else may have registered it. The sign-in page then shows "existing account email not verified".
+
+To allow the link, the user can confirm the address through the verification email. Otherwise, once you have checked that the account belongs to them, open the user in the admin console and select **Mark verified**. If the account already shows as verified, select **Revoke** first. If you don't recognize the account, delete it instead.
+
 ## Listing Providers
 
 ```

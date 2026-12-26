@@ -43,8 +43,10 @@ type User struct {
 	PlanID                *uint      `json:"plan_id" gorm:"index"`
 	ScheduledDeletionAt   *time.Time `json:"scheduled_deletion_at"`
 	EmailVerifiedAt       *time.Time `json:"email_verified_at"`
-	CreatedAt             time.Time  `json:"created_at"`
-	LastLoginAt           *time.Time `json:"last_login_at"`
+	// EmailUnproven marks a self-registered address nobody confirmed; EmailVerifiedAt is also set when no confirmation could be sent.
+	EmailUnproven bool       `json:"-" gorm:"default:false;not null"`
+	CreatedAt     time.Time  `json:"created_at"`
+	LastLoginAt   *time.Time `json:"last_login_at"`
 
 	// DefaultWorkspaceID is where an unscoped request lands; repaired when the user has left that workspace.
 	DefaultWorkspaceID *uint      `json:"default_workspace_id" gorm:"index"`
