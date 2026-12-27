@@ -50,6 +50,10 @@ const config: Config = {
   ],
 
   themeConfig: {
+    // Mermaid 13's default theme draws dark boxes on the light page.
+    mermaid: {
+      theme: {light: 'classic', dark: 'classic-dark'},
+    },
     image: 'img/posta-social-card.png',
     colorMode: {
       defaultMode: 'dark',
