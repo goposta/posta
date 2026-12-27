@@ -36,6 +36,11 @@ Returns `409 Conflict` if the email already exists. A workspace is automatically
 GET /api/v1/admin/users?page=1&size=20
 ```
 
+| Parameter | Description |
+|-----------|-------------|
+| `search` | Part of a name or email address |
+| `role` | `admin` for platform admins only, `user` for everyone else. Leave it out to list all users |
+
 ## Update a User
 
 ```
