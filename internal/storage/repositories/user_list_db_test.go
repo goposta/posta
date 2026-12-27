@@ -48,7 +48,7 @@ func TestFindAllUsersFiltersByRole(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got []string
+		got := make([]string, 0, len(users))
 		for _, u := range users {
 			got = append(got, u.Name)
 		}
