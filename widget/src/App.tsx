@@ -132,7 +132,7 @@ export function App({ api, widgetKey, config, t, bind, emit, preview }: Props) {
   const [busy, setBusy] = useState(false)
   const [agentTyping, setAgentTyping] = useState<string | null>(null)
   const [agentRead, setAgentRead] = useState(0)
-  const typingTimer = useRef<ReturnType<typeof setTimeout>>()
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lastTypingSent = useRef(0)
   const lastReadSent = useRef(0)
   const identity = useRef<Identity | undefined>(undefined)
