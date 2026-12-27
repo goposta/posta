@@ -51,12 +51,13 @@ async function createUser() {
 
 
 const search = ref('')
+const role = ref<'' | 'admin' | 'user'>('')
 let searchTimeout: ReturnType<typeof setTimeout> | null = null
 
 const { pageable, goToPage } = usePagination(async (page) => {
   loading.value = true
   try {
-    const res = await adminApi.listUsers(page, pageable.value.size, search.value)
+    const res = await adminApi.listUsers(page, pageable.value.size, search.value, role.value)
     users.value = res.data.data
     pageable.value = res.data.pageable
   } catch (e) {
@@ -69,6 +70,11 @@ const { pageable, goToPage } = usePagination(async (page) => {
 function onSearchInput() {
   if (searchTimeout) clearTimeout(searchTimeout)
   searchTimeout = setTimeout(() => goToPage(0), 300)
+}
+
+function setRole(next: typeof role.value) {
+  role.value = next
+  goToPage(0)
 }
 
 function roleBadgeClass(role: string) {
@@ -113,6 +119,7 @@ async function saveEdit() {
     if (idx !== -1) users.value[idx] = updated
     editingUser.value = null
     notify.success('User updated')
+    if (role.value && updated.role !== role.value) await goToPage(pageable.value.current_page)
   } catch (e: any) {
     const message = e?.response?.data?.error?.message || 'Failed to update user'
     notify.error(message)
@@ -216,6 +223,11 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
     <div class="card">
       <div class="card-header" style="display: flex; gap: 12px; align-items: center;">
         <h2>Users</h2>
+        <div role="group" aria-label="Filter by role" style="display: flex; gap: 6px;">
+          <button class="btn btn-sm" :class="role === '' ? 'btn-primary' : 'btn-secondary'" :aria-pressed="role === ''" @click="setRole('')">All</button>
+          <button class="btn btn-sm" :class="role === 'admin' ? 'btn-primary' : 'btn-secondary'" :aria-pressed="role === 'admin'" @click="setRole('admin')">Admins</button>
+          <button class="btn btn-sm" :class="role === 'user' ? 'btn-primary' : 'btn-secondary'" :aria-pressed="role === 'user'" @click="setRole('user')">Non-admins</button>
+        </div>
         <input
           v-model="search"
           type="text"
@@ -260,7 +272,8 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
       <div v-else-if="users.length === 0" class="empty-state">
         <span class="mdi mdi-account-multiple-outline" style="font-size: 44px; display: block; margin-bottom: 10px;"></span>
         <h3>No users found</h3>
-        <p v-if="search">No users match “{{ search }}”.</p>
+        <p v-if="search">No {{ role === 'admin' ? 'admins' : role === 'user' ? 'non-admin users' : 'users' }} match “{{ search }}”.</p>
+        <p v-else-if="role">No users have this role.</p>
         <p v-else>There are no registered users yet.</p>
       </div>
 

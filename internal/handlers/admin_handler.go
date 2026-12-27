@@ -219,12 +219,13 @@ type ListUsersRequest struct {
 	Page   int    `query:"page" default:"0"`
 	Size   int    `query:"size" default:"20"`
 	Search string `query:"search"`
+	Role   string `query:"role" enum:"admin,user" doc:"Only platform admins, or only other users. Empty lists everyone."`
 }
 
 func (h *AdminHandler) ListUsers(c *okapi.Context, req *ListUsersRequest) error {
 	page, size, offset := normalizePageParams(req.Page, req.Size)
 
-	users, total, err := h.userRepo.FindAll(req.Search, size, offset)
+	users, total, err := h.userRepo.FindAll(req.Search, models.UserRole(req.Role), size, offset)
 	if err != nil {
 		return c.AbortInternalServerError("failed to list users")
 	}

@@ -17,8 +17,8 @@ export const adminApi = {
   retractAnnouncement(id: number) {
     return api.delete<ApiResponse<{ message: string }>>(`/admin/announcements/${id}`)
   },
-  listUsers(page = 0, size = 20, search = '') {
-    return api.get<PaginatedResponse<User>>('/admin/users', { params: { page, size, search: search || undefined } })
+  listUsers(page = 0, size = 20, search = '', role: '' | 'admin' | 'user' = '') {
+    return api.get<PaginatedResponse<User>>('/admin/users', { params: { page, size, search: search || undefined, role: role || undefined } })
   },
   listDomains(page = 0, size = 20, search = '', status = '', workspace = 0) {
     return api.get<PaginatedResponse<AdminDomainRow>>('/admin/domains', {

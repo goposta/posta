@@ -132,7 +132,7 @@ func (r *UserRepository) oldestMembership(userID uint) (*models.Workspace, model
 	return &ws, row.Role, nil
 }
 
-func (r *UserRepository) FindAll(search string, limit, offset int) ([]models.User, int64, error) {
+func (r *UserRepository) FindAll(search string, role models.UserRole, limit, offset int) ([]models.User, int64, error) {
 	var users []models.User
 	var total int64
 
@@ -140,8 +140,12 @@ func (r *UserRepository) FindAll(search string, limit, offset int) ([]models.Use
 	findQ := r.db.Model(&models.User{})
 	if search != "" {
 		like := "%" + search + "%"
-		countQ = countQ.Where("name ILIKE ? OR email ILIKE ?", like, like)
-		findQ = findQ.Where("name ILIKE ? OR email ILIKE ?", like, like)
+		countQ = countQ.Where("(name ILIKE ? OR email ILIKE ?)", like, like)
+		findQ = findQ.Where("(name ILIKE ? OR email ILIKE ?)", like, like)
+	}
+	if role != "" {
+		countQ = countQ.Where("role = ?", role)
+		findQ = findQ.Where("role = ?", role)
 	}
 
 	countQ.Count(&total)
