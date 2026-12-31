@@ -144,6 +144,9 @@ func (h *EmailHandler) Send(c *okapi.Context, req *SendEmailRequest) error {
 		if resp := mapUnsubscribeError(c, err); resp != nil {
 			return resp
 		}
+		if errors.Is(err, email.ErrInvalidHeader) {
+			return c.AbortBadRequest(err.Error())
+		}
 		if isRateLimitError(err) {
 			return c.AbortTooManyRequests(err.Error())
 		}

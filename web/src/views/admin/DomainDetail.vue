@@ -99,8 +99,8 @@ const checks = computed(() => {
   if (!d) return [];
   return [
     { key: "ownership", label: "Ownership", passed: d.ownership_verified, record: d.records?.verification },
-    { key: "spf", label: "SPF", passed: d.spf_verified, record: d.records?.spf },
-    { key: "dkim", label: "DKIM", passed: d.dkim_verified, record: d.records?.dkim },
+    { key: "spf", label: "SPF", passed: d.spf_verified, record: undefined },
+    { key: "dkim", label: "DKIM", passed: d.dkim_verified, record: undefined },
     { key: "dmarc", label: "DMARC", passed: d.dmarc_verified, record: d.records?.dmarc },
   ];
 });
@@ -240,11 +240,11 @@ onMounted(load);
               <dt>Type</dt>
               <dd>{{ check.record.type }}</dd>
               <dt>Name</dt>
-              <dd>{{ check.record.name }}</dd>
+              <dd>{{ check.record.host }}</dd>
               <dt>Value</dt>
               <dd class="wrap">{{ check.record.value }}</dd>
             </dl>
-            <p v-else class="note">No record is published for this check.</p>
+            <p v-else class="note">The value comes from the SMTP provider, so Posta has none to compare.</p>
           </div>
         </div>
       </div>

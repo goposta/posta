@@ -46,7 +46,7 @@ Response:
 ## Features
 
 - **HTML and plain text** — Send both for maximum client compatibility
-- **Custom headers** — Add arbitrary headers like `X-Campaign-ID`
+- **Custom headers** — Add arbitrary headers like `X-Campaign-ID`, when the platform allows them. A header with an invalid name or a line break in its value is refused with `400`
 - **List-Unsubscribe** — Include unsubscribe URL and one-click POST support
 - **Scheduled delivery** — Set `send_at` to deliver at a specific time (see [Scheduled Email](/docs/email-sending/scheduled-email))
 - **Attachments** — Attach base64-encoded files (see [Attachments](/docs/email-sending/attachments))

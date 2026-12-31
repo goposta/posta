@@ -498,14 +498,12 @@ export interface Domain {
 
 export interface DnsRecords {
   verification: DnsRecord
-  spf: DnsRecord
-  dkim: DnsRecord
   dmarc: DnsRecord
 }
 
 export interface DnsRecord {
   type: string
-  name: string
+  host: string
   value: string
 }
 
