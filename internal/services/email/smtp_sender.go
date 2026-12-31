@@ -430,8 +430,14 @@ func newBoundary() string {
 func buildMessage(from string, to []string, subject, htmlBody, textBody string, attachments []models.Attachment, headers map[string]string, listUnsubscribeURL, listUnsubscribeMailto string, listUnsubscribePost bool) []byte {
 	var b strings.Builder
 
+	// Queued emails and campaign sender names reach this point without the API's checks.
+	from = singleLine(from)
+	headers = safeHeaders(headers)
+	listUnsubscribeURL = singleLine(listUnsubscribeURL)
+	listUnsubscribeMailto = singleLine(listUnsubscribeMailto)
+
 	fmt.Fprintf(&b, "From: %s\r\n", encodeFrom(from))
-	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(to, ", "))
+	fmt.Fprintf(&b, "To: %s\r\n", singleLine(strings.Join(to, ", ")))
 	fmt.Fprintf(&b, "Subject: %s\r\n", encodeHeader(subject))
 
 	// Relays may forward a message without Date or Message-ID, so emit both unless the caller supplied them.

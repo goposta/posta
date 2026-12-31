@@ -21,6 +21,7 @@ package domain
 
 import (
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/goposta/posta/internal/models"
@@ -40,8 +41,6 @@ type VerificationResult struct {
 
 type DNSRecords struct {
 	Verification DNSRecord `json:"verification"`
-	SPF          DNSRecord `json:"spf"`
-	DKIM         DNSRecord `json:"dkim"`
 	DMARC        DNSRecord `json:"dmarc"`
 }
 
@@ -51,6 +50,7 @@ type DNSRecord struct {
 	Value string `json:"value"`
 }
 
+// RequiredRecords leaves out SPF and DKIM: their values belong to the SMTP provider, which Posta does not know.
 func RequiredRecords(d *models.Domain) *DNSRecords {
 	return &DNSRecords{
 		Verification: DNSRecord{
@@ -58,22 +58,28 @@ func RequiredRecords(d *models.Domain) *DNSRecords {
 			Host:  d.Domain,
 			Value: "posta-verification=" + d.VerificationToken,
 		},
-		SPF: DNSRecord{
-			Type:  recordTypeTXT,
-			Host:  d.Domain,
-			Value: "v=spf1 include:_spf.posta ~all",
-		},
-		DKIM: DNSRecord{
-			Type:  "CNAME",
-			Host:  "posta._domainkey." + d.Domain,
-			Value: "posta._domainkey.posta",
-		},
 		DMARC: DNSRecord{
 			Type:  recordTypeTXT,
 			Host:  "_dmarc." + d.Domain,
 			Value: "v=DMARC1; p=none; rua=mailto:dmarc@" + d.Domain,
 		},
 	}
+}
+
+// Up to v0.24 Posta told users to publish these names, which never existed; the SPF one makes receivers fail the check.
+const (
+	placeholderSPF  = "include:_spf.posta"
+	placeholderDKIM = "posta._domainkey.posta"
+)
+
+func hasPlaceholderSPF(record string) bool {
+	return slices.ContainsFunc(strings.Fields(strings.ToLower(record)), func(term string) bool {
+		return strings.TrimSuffix(strings.TrimLeft(term, "+-~?"), ".") == placeholderSPF
+	})
+}
+
+func isPlaceholderDKIM(cname string) bool {
+	return strings.EqualFold(strings.TrimSuffix(cname, "."), placeholderDKIM)
 }
 
 func Verify(d *models.Domain) (*VerificationResult, error) {
@@ -88,7 +94,7 @@ func Verify(d *models.Domain) (*VerificationResult, error) {
 				ownershipVerified = true
 			}
 			if strings.HasPrefix(strings.TrimSpace(txt), "v=spf1") {
-				result.SPFVerified = true
+				result.SPFVerified = !hasPlaceholderSPF(txt)
 				result.SPFRecord = txt
 			}
 		}
@@ -107,7 +113,7 @@ func Verify(d *models.Domain) (*VerificationResult, error) {
 	}
 	if !result.DKIMVerified {
 		cname, err := net.LookupCNAME(dkimHost)
-		if err == nil && cname != "" {
+		if err == nil && cname != "" && !isPlaceholderDKIM(cname) {
 			result.DKIMVerified = true
 			result.DKIMRecord = cname
 		}

@@ -33,7 +33,7 @@ interface RecordRow {
   key: RecordKey
   label: string
   description: string
-  record: DnsRecord
+  record?: DnsRecord
   verified: boolean
 }
 
@@ -44,11 +44,11 @@ const recordDescriptions: Record<RecordKey, { label: string; description: string
   },
   spf: {
     label: 'SPF',
-    description: 'Authorizes Posta’s mail servers to send on your behalf. Required to avoid spam filtering.',
+    description: 'Lists the servers allowed to send for your domain. Use the SPF value from your SMTP provider. If your record contains include:_spf.posta, remove that part: it makes SPF fail.',
   },
   dkim: {
     label: 'DKIM',
-    description: 'Cryptographically signs each message so receivers can verify it wasn’t tampered with.',
+    description: 'Signed by your SMTP provider, so publish the DKIM records it gives you. Posta only checks the selector “posta”, so this can stay pending with a valid setup. Remove any CNAME that points to posta._domainkey.posta.',
   },
   dmarc: {
     label: 'DMARC',
@@ -61,8 +61,8 @@ const recordRows = computed<RecordRow[]>(() => {
   if (!d || !d.dns_records) return []
   return [
     { key: 'verification', ...recordDescriptions.verification, record: d.dns_records.verification, verified: !!d.ownership_verified },
-    { key: 'spf', ...recordDescriptions.spf, record: d.dns_records.spf, verified: !!d.spf_verified },
-    { key: 'dkim', ...recordDescriptions.dkim, record: d.dns_records.dkim, verified: !!d.dkim_verified },
+    { key: 'spf', ...recordDescriptions.spf, verified: !!d.spf_verified },
+    { key: 'dkim', ...recordDescriptions.dkim, verified: !!d.dkim_verified },
     { key: 'dmarc', ...recordDescriptions.dmarc, record: d.dns_records.dmarc, verified: !!d.dmarc_verified },
   ]
 })
@@ -89,7 +89,7 @@ async function copyAllRecords() {
   if (!d || !d.dns_records) return
   const lines = ['Type\tHost\tValue']
   for (const row of recordRows.value) {
-    lines.push(`${row.record.type}\t${row.record.name}\t${row.record.value}`)
+    if (row.record) lines.push(`${row.record.type}\t${row.record.host}\t${row.record.value}`)
   }
   await copy(lines.join('\n'), 'All records')
 }
@@ -272,7 +272,7 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                           <div class="dns-record-head">
                             <div class="dns-record-head-left">
                               <span class="dns-label">{{ row.label }}</span>
-                              <span class="dns-type-badge">{{ row.record.type }}</span>
+                              <span v-if="row.record" class="dns-type-badge">{{ row.record.type }}</span>
                             </div>
                             <span v-if="row.verified" class="dns-status dns-status-ok">
                               &#10003; Verified
@@ -283,32 +283,34 @@ const { watchClickStart, confirmClickEnd } = useModalSafeClose(() => {
                           </div>
                           <p class="dns-record-desc">{{ row.description }}</p>
 
-                          <div class="dns-field">
-                            <div class="dns-field-label">Host / Name</div>
-                            <div class="dns-field-row">
-                              <code class="dns-field-value">{{ row.record.name }}</code>
-                              <button type="button" class="btn btn-ghost btn-xs"
-                                @click="copy(row.record.name, 'Host')">Copy</button>
+                          <template v-if="row.record">
+                            <div class="dns-field">
+                              <div class="dns-field-label">Host / Name</div>
+                              <div class="dns-field-row">
+                                <code class="dns-field-value">{{ row.record.host }}</code>
+                                <button type="button" class="btn btn-ghost btn-xs"
+                                  @click="copy(row.record.host, 'Host')">Copy</button>
+                              </div>
+                              <div v-if="hostShortForm(row.record.host, domain.domain) !== row.record.host"
+                                class="dns-field-hint">
+                                Some providers (Cloudflare, Route 53, GoDaddy) only accept the subdomain part —
+                                use <code>{{ hostShortForm(row.record.host, domain.domain) }}</code> instead.
+                              </div>
                             </div>
-                            <div v-if="hostShortForm(row.record.name, domain.domain) !== row.record.name"
-                              class="dns-field-hint">
-                              Some providers (Cloudflare, Route 53, GoDaddy) only accept the subdomain part —
-                              use <code>{{ hostShortForm(row.record.name, domain.domain) }}</code> instead.
-                            </div>
-                          </div>
 
-                          <div class="dns-field">
-                            <div class="dns-field-label">Value</div>
-                            <div class="dns-field-row">
-                              <code class="dns-field-value dns-field-value-block">{{ row.record.value }}</code>
-                              <button type="button" class="btn btn-ghost btn-xs"
-                                @click="copy(row.record.value, 'Value')">Copy</button>
+                            <div class="dns-field">
+                              <div class="dns-field-label">Value</div>
+                              <div class="dns-field-row">
+                                <code class="dns-field-value dns-field-value-block">{{ row.record.value }}</code>
+                                <button type="button" class="btn btn-ghost btn-xs"
+                                  @click="copy(row.record.value, 'Value')">Copy</button>
+                              </div>
                             </div>
-                          </div>
 
-                          <div class="dns-field-hint dns-ttl-hint">
-                            TTL: Auto (or 3600). Leave priority blank unless your provider requires one.
-                          </div>
+                            <div class="dns-field-hint dns-ttl-hint">
+                              TTL: Auto (or 3600). Leave priority blank unless your provider requires one.
+                            </div>
+                          </template>
                         </div>
                       </div>
                     </div>

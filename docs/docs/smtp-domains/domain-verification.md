@@ -41,16 +41,6 @@ Response:
         "host": "yourdomain.com",
         "value": "posta-verification=abc123def456"
       },
-      "spf": {
-        "type": "TXT",
-        "host": "yourdomain.com",
-        "value": "v=spf1 include:_spf.posta ~all"
-      },
-      "dkim": {
-        "type": "CNAME",
-        "host": "posta._domainkey.yourdomain.com",
-        "value": "posta._domainkey.posta"
-      },
       "dmarc": {
         "type": "TXT",
         "host": "_dmarc.yourdomain.com",
@@ -71,19 +61,23 @@ Add the following DNS records to your domain:
 |------|------|-------|
 | TXT | `yourdomain.com` | `posta-verification=<verification_token>` |
 
-### 2. SPF Record (TXT)
+### 2. SPF and DKIM (from your SMTP provider)
 
-| Type | Host | Value |
-|------|------|-------|
-| TXT | `yourdomain.com` | `v=spf1 include:_spf.posta ~all` |
+Your SMTP provider sends and signs your mail, so it gives you the SPF and DKIM values. Publish them exactly as shown in its documentation or dashboard. Posta does not return these records.
 
-### 3. DKIM Record (CNAME)
+- **SPF:** a domain can have only one SPF record. If you already have one, add your provider's `include:` to it.
+- **DKIM:** Posta only checks the selector `posta` (`posta._domainkey.yourdomain.com`). If your provider uses another selector, `dkim_verified` stays `false` even when your setup is correct. This does not block sending.
 
-| Type | Host | Value |
-|------|------|-------|
-| CNAME | `posta._domainkey.yourdomain.com` | `posta._domainkey.posta` |
+:::warning Remove the old Posta records
+Earlier versions of Posta showed two placeholder records that point to names that do not exist. If you published them:
 
-### 4. DMARC Record (TXT)
+- Remove `include:_spf.posta` from your SPF record. It can make SPF fail for your domain.
+- Delete the CNAME from `posta._domainkey.yourdomain.com` to `posta._domainkey.posta`.
+
+Posta no longer counts these records as verified.
+:::
+
+### 3. DMARC Record (TXT)
 
 | Type | Host | Value |
 |------|------|-------|

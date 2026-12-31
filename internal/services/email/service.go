@@ -311,6 +311,10 @@ func (s *Service) resolveUnsubscribe(scope repositories.ResourceScope, req *Send
 		return nil, fmt.Errorf("%w: list_id and url are mutually exclusive", ErrUnsubscribeInvalid)
 	}
 
+	if hasControlChar(u.URL) || hasControlChar(u.Mailto) {
+		return nil, fmt.Errorf("%w: url and mailto must not contain line breaks or control characters", ErrUnsubscribeInvalid)
+	}
+
 	mailto := strings.TrimSpace(u.Mailto)
 	if mailto != "" && !strings.HasPrefix(strings.ToLower(mailto), "mailto:") {
 		mailto = "mailto:" + mailto
@@ -401,6 +405,11 @@ type DryRunResponse struct {
 func (s *Service) ValidateSend(ctx context.Context, userID uint, workspaceID *uint, userEmail string, req *SendRequest) (*DryRunResponse, error) {
 	if err := validateAddresses(req.From, req.To); err != nil {
 		return nil, err
+	}
+	if s.customHeadersEnabled() {
+		if err := validateCustomHeaders(req.Headers); err != nil {
+			return nil, err
+		}
 	}
 	req.From = s.applyDefaultSenderName(workspaceID, req.From)
 
@@ -565,6 +574,12 @@ func (s *Service) Send(ctx context.Context, userID, apiKeyID uint, workspaceID *
 	if err := validateAddresses(req.From, req.To); err != nil {
 		return nil, err
 	}
+	customEnabled := s.customHeadersEnabled()
+	if customEnabled {
+		if err := validateCustomHeaders(req.Headers); err != nil {
+			return nil, err
+		}
+	}
 
 	req.From = s.applyDefaultSenderName(workspaceID, req.From)
 
@@ -679,7 +694,6 @@ func (s *Service) Send(ctx context.Context, userID, apiKeyID uint, workspaceID *
 	}
 
 	// Resolve headers once so the async worker, reading them from the row, and the sync path agree.
-	customEnabled := s.settings != nil && s.settings.CustomHeadersEnabled()
 	req.Headers = outboundHeaders(req, customEnabled)
 	var headersJSON string
 	if len(req.Headers) > 0 {
@@ -1271,6 +1285,9 @@ func filterCustomHeaders(headers map[string]string) map[string]string {
 		"subject":      true,
 		"mime-version": true,
 		"content-type": true,
+		"bcc":          true,
+		"received":     true,
+		"return-path":  true,
 	}
 
 	blockedPrefixes := []string{
@@ -1298,6 +1315,10 @@ func filterCustomHeaders(headers map[string]string) map[string]string {
 		filtered[key] = value
 	}
 	return filtered
+}
+
+func (s *Service) customHeadersEnabled() bool {
+	return s.settings != nil && s.settings.CustomHeadersEnabled()
 }
 
 func (s *Service) applyDefaultSenderName(workspaceID *uint, from string) string {
@@ -1367,6 +1388,10 @@ func (s *Service) checkDomainVerification(userID uint, workspaceID *uint, from s
 }
 
 func validateEmailAddress(addr string) error {
+	// net/mail accepts line breaks inside an address comment, and the address is written to a header as given.
+	if hasControlChar(addr) {
+		return fmt.Errorf("invalid email address %q: line breaks and control characters are not allowed", addr)
+	}
 	parsed, err := mail.ParseAddress(addr)
 	if err != nil {
 		return fmt.Errorf("invalid email address %q: %w", addr, err)
