@@ -11,12 +11,19 @@
 # Using a dedicated worker is recommended for production environments
 # because it allows the API server and background processing to scale
 # independently.
+#
+# Port 9000 is not open to the network: "127.0.0.1::9000" binds a random port on
+# localhost. Put a reverse proxy on the same Docker network in front of the
+# `posta` service, and serve it over HTTPS. For a proxy on this host, use
+# "127.0.0.1:9000:9000"; to open Posta without a proxy, use "9000:9000".
+#
+# Set the required ${...} values in a .env file next to this one.
 
 services:
   posta:
-    image: jkaninda/posta:latest
+    image: jkaninda/posta:0.24.0
     ports:
-      - "9000:9000"
+      - "127.0.0.1::9000"
     environment:
       POSTA_DB_HOST: posta-db
       POSTA_DB_NAME: posta
@@ -25,9 +32,14 @@ services:
       POSTA_DB_PORT: 5432
       POSTA_DB_SSL_MODE: disable
       POSTA_REDIS_ADDR: "posta-redis:6379"
-      # Both are required: compose refuses to start until they are set, and the
-      # server rejects placeholder or too-short values in production anyway.
+      # Compose refuses to start until the required values are set.
       POSTA_JWT_SECRET: "${POSTA_JWT_SECRET:?required, min 32 chars, generate with openssl rand -hex 32}"
+      # Encrypts stored SMTP passwords; without it they are only base64-encoded.
+      # The server and the worker need the same value. Keep a copy, and don't
+      # change it: passwords already encrypted could no longer be read.
+      POSTA_ENCRYPTION_KEY: "${POSTA_ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}"
+      # Public address, the base of the links in emails.
+      POSTA_WEB_URL: "${POSTA_WEB_URL:?required, e.g. https://posta.example.com}"
       POSTA_ADMIN_EMAIL: "admin@example.com"
       POSTA_ADMIN_PASSWORD: "${POSTA_ADMIN_PASSWORD:?required, min 12 chars, sets the initial admin password}"
     healthcheck:
@@ -44,7 +56,7 @@ services:
     restart: unless-stopped
 
   worker:
-    image: jkaninda/posta:latest
+    image: jkaninda/posta:0.24.0
     command: ["worker"]
     environment:
       POSTA_DB_HOST: posta-db
@@ -54,6 +66,10 @@ services:
       POSTA_DB_PORT: 5432
       POSTA_DB_SSL_MODE: disable
       POSTA_REDIS_ADDR: "posta-redis:6379"
+      # Same values as the server: the worker signs links and decrypts SMTP passwords.
+      POSTA_JWT_SECRET: "${POSTA_JWT_SECRET:?required, min 32 chars, generate with openssl rand -hex 32}"
+      POSTA_ENCRYPTION_KEY: "${POSTA_ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}"
+      POSTA_WEB_URL: "${POSTA_WEB_URL:?required, e.g. https://posta.example.com}"
       POSTA_WORKER_CONCURRENCY: "10"
       POSTA_WORKER_MAX_RETRIES: "5"
     depends_on:
