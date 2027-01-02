@@ -14,8 +14,15 @@ cd compose
 export POSTA_JWT_SECRET=$(openssl rand -hex 32)
 export POSTA_ADMIN_PASSWORD='a-strong-password'
 docker compose up -d                                 # embedded worker
+
+# The dedicated worker setup needs two more values:
+export POSTA_ENCRYPTION_KEY=$(openssl rand -hex 32)  # keep a copy
+export POSTA_WEB_URL=https://posta.example.com
 docker compose -f docker-compose-full.yml up -d      # dedicated worker
 ```
+
+`docker-compose-full.yml` does not open port 9000 to the network: put a reverse proxy in front of the
+`posta` service, or change its port to `"9000:9000"`.
 
 [`compose/.env.example`](compose/.env.example) lists every setting. Copy it to `compose/.env` to keep
 values out of your shell history.
